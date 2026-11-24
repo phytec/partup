@@ -342,7 +342,7 @@ The ``ubi`` mapping contains the following option:
       The size of the volume. This scalar is mandatory, unless the volume is
       expanded. The same units as for the partition's ``size`` are supported,
       e.g. ``12kiB`` or ``34MB``. When no unit is specified, the default is
-      sectors. UBI rounds the size up to whole logical eraseblocks (LEB), so a
+      bytes. UBI rounds the size up to whole logical eraseblocks (LEB), so a
       volume may become slightly larger than specified.
 
    ``type`` :badge-type:`string` :badge-since:`5.0.0`
