@@ -67,9 +67,19 @@ mtd_ubi_missing_volumes(void)
 }
 
 static void
-mtd_ubi_expand_not_last(void)
+mtd_ubi_expand_multiple(void)
 {
-    mtd_ubi_fail("config/ubi-expand-not-last.yaml", PU_ERROR_UBI_PARSE);
+    g_autoptr(GError) error = NULL;
+    g_autoptr(PuConfig) config = NULL;
+    g_autoptr(PuMtd) mtd = NULL;
+
+    config = pu_config_new_from_file("config/ubi-expand-multiple.yaml", &error);
+    g_assert_no_error(error);
+    g_assert_nonnull(config);
+
+    mtd = pu_mtd_new(device_path, config, "data", FALSE, &error);
+    g_assert_no_error(error);
+    g_assert_nonnull(mtd);
 }
 
 static void
@@ -122,7 +132,7 @@ main(int argc,
     g_test_add_func("/mtd/ubi/missing-name", mtd_ubi_missing_name);
     g_test_add_func("/mtd/ubi/missing-size", mtd_ubi_missing_size);
     g_test_add_func("/mtd/ubi/missing-volumes", mtd_ubi_missing_volumes);
-    g_test_add_func("/mtd/ubi/expand-not-last", mtd_ubi_expand_not_last);
+    g_test_add_func("/mtd/ubi/expand-multiple", mtd_ubi_expand_multiple);
     g_test_add_func("/mtd/ubi/unknown-type", mtd_ubi_unknown_type);
     g_test_add_func("/mtd/ubi/unknown-filesystem", mtd_ubi_unknown_filesystem);
     g_test_add_func("/mtd/ubi/input-too-big", mtd_ubi_input_too_big);
