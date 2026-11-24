@@ -234,12 +234,6 @@ pu_ubi_parse_volumes(GHashTable *ubi,
             return FALSE;
         }
 
-        if (volume->expand && p->next) {
-            g_set_error(error, PU_ERROR, PU_ERROR_UBI_PARSE,
-                        "Only the last volume can be expanded");
-            return FALSE;
-        }
-
         if (!pu_ubi_parse_volume_input(v->data.mapping, prefix, &volume->input, error))
             return FALSE;
 
@@ -424,13 +418,107 @@ pu_ubi_attach(guint mtd_devnum,
     return TRUE;
 }
 
+static gboolean
+pu_ubi_get_capacity(const gchar *ubi_node,
+                    gint64 *leb_size,
+                    gint64 *eraseblocks_available,
+                    GError **error)
+{
+    g_autofree gchar *basename = NULL;
+    g_autofree gchar *leb_size_path = NULL;
+    g_autofree gchar *avail_eraseblocks_path = NULL;
+
+    g_return_val_if_fail(ubi_node != NULL, FALSE);
+    g_return_val_if_fail(leb_size != NULL, FALSE);
+    g_return_val_if_fail(eraseblocks_available != NULL, FALSE);
+    g_return_val_if_fail(error == NULL || *error == NULL, FALSE);
+
+    basename = g_path_get_basename(ubi_node);
+
+    leb_size_path = g_build_filename("/sys/class/ubi", basename, "leb_size",
+                                     NULL);
+    if (!pu_file_read_int64(leb_size_path, leb_size, error)) {
+        g_prefix_error(error, "Failed reading LEB size of UBI device '%s': ",
+                       ubi_node);
+        return FALSE;
+    }
+
+    avail_eraseblocks_path = g_build_filename("/sys/class/ubi", basename,
+                                              "avail_eraseblocks", NULL);
+    if (!pu_file_read_int64(avail_eraseblocks_path, eraseblocks_available,
+                            error)) {
+        g_prefix_error(error, "Failed reading available eraseblocks of UBI "
+                       "device '%s': ", ubi_node);
+        return FALSE;
+    }
+
+    if (*leb_size <= 0 || *eraseblocks_available < 0) {
+        g_set_error(error, PU_ERROR, PU_ERROR_UBI_FORMAT,
+                    "Invalid capacity of UBI device '%s': LEB size "
+                    "%" G_GINT64_FORMAT ", available eraseblocks "
+                    "%" G_GINT64_FORMAT,
+                    ubi_node, *leb_size, *eraseblocks_available);
+        return FALSE;
+    }
+
+    g_debug("UBI device '%s': LEB size=%" G_GINT64_FORMAT " "
+            "available eraseblocks=%" G_GINT64_FORMAT,
+            ubi_node, *leb_size, *eraseblocks_available);
+
+    return TRUE;
+}
+
 gboolean
 pu_ubi_create_volumes(const gchar *ubi_node,
                       GList *volumes,
                       GError **error)
 {
+    gint64 leb_size = 0;
+    gint64 eraseblocks_available = 0;
+    gint64 fixed_lebs = 0;
+    gint64 expanding_lebs = 0;
+    guint num_expanding = 0;
+
     g_return_val_if_fail(ubi_node != NULL, FALSE);
     g_return_val_if_fail(error == NULL || *error == NULL, FALSE);
+
+    for (GList *v = volumes; v != NULL; v = v->next) {
+        const PuUbiVolume *volume = v->data;
+
+        if (volume->expand)
+            num_expanding++;
+    }
+
+    if (num_expanding > 0) {
+        if (!pu_ubi_get_capacity(ubi_node, &leb_size, &eraseblocks_available,
+                                 error))
+            return FALSE;
+
+        for (GList *v = volumes; v != NULL; v = v->next) {
+            const PuUbiVolume *volume = v->data;
+
+            if (volume->expand)
+                continue;
+
+            /* UBI rounds volume sizes up to whole logical eraseblocks. */
+            fixed_lebs += (volume->size + leb_size - 1) / leb_size;
+        }
+
+        if (eraseblocks_available - fixed_lebs < (gint64) num_expanding) {
+            g_set_error(error, PU_ERROR, PU_ERROR_UBI_FORMAT,
+                        "No space left for %u expanding UBI volume(s) on "
+                        "UBI device '%s': %" G_GINT64_FORMAT " eraseblocks "
+                        "available, %" G_GINT64_FORMAT " needed by volumes "
+                        "with a fixed size",
+                        num_expanding, ubi_node, eraseblocks_available,
+                        fixed_lebs);
+            return FALSE;
+        }
+
+        expanding_lebs = (eraseblocks_available - fixed_lebs) / num_expanding;
+        g_debug("%u expanding UBI volume(s), each of size %" G_GINT64_FORMAT
+                " LEBs", num_expanding, expanding_lebs);
+    }
 
     for (GList *v = volumes; v != NULL; v = v->next) {
         PuUbiVolume *volume = v->data;
@@ -440,10 +528,18 @@ pu_ubi_create_volumes(const gchar *ubi_node,
 
         name = g_shell_quote(volume->name);
 
-        if (volume->expand)
-            size = g_strdup("-m");
-        else
+        if (volume->expand) {
+            /* A single expanding volume is created with the maximum size, so
+             * that UBI itself accounts for its volume table overhead. Several
+             * expanding volumes share the available space equally. */
+            if (num_expanding == 1)
+                size = g_strdup("-m");
+            else
+                size = g_strdup_printf("-s %" G_GINT64_FORMAT,
+                                       expanding_lebs * leb_size);
+        } else {
             size = g_strdup_printf("-s %" G_GINT64_FORMAT, volume->size);
+        }
 
         if (volume->type == PU_UBI_VOLUME_TYPE_STATIC)
             cmd = g_strdup_printf("ubimkvol %s -N %s -t static %s",
