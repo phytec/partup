@@ -29,7 +29,9 @@
    Input files of volumes with a filesystem are copied into the mounted
    filesystem or extracted into it, if they are archives. UBIFS images are
    written directly to the volume. Volumes without a filesystem are written
-   directly and are verified by reading the volume back.
+   directly and are verified by reading the volume back. Several volumes may be
+   marked as expanding, in which case the remaining space of the UBI device is
+   equally divided between them during installation.
 
    This needs the kernel's UBI and UBIFS modules to be available.
 
