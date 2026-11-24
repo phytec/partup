@@ -372,8 +372,12 @@ The ``ubi`` mapping contains the following option:
       for allowed arguments.
 
    ``expand`` :badge-type:`boolean` :badge-since:`5.0.0`
-      Expand the volume to the rest of the UBI device. Only the last volume can
-      be expanded. The default is ``false`` for all volumes.
+      Expand the volume to the rest of the UBI device. If multiple volumes are
+      specified to be expanding, then the remaining space is equally divided
+      between them. Their sizes are calculated during installation from the
+      eraseblocks available on the UBI device. Eraseblocks that cannot be
+      divided equally between the expanding volumes stay unused. The default is
+      ``false`` for all volumes.
 
    ``input`` :badge-type:`sequence` :badge-since:`5.0.0`
       A sequence of input mappings. See :ref:`input-files`.
