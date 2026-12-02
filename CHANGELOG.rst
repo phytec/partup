@@ -19,6 +19,10 @@
    ``orphan_file`` feature and old e2fsprogs versions.
 -  Add a Bash completion script, which completes commands, options and their
    arguments. It is installed together with partup.
+-  Add the input options ``exclude`` and ``only``, which allow excluding paths
+   from, or restricting an input to, specific paths. For ``.tar`` archives they
+   are passed to tar during extraction, for other inputs the paths are removed
+   from the partition after writing. See :ref:`input-files`.
 
 .. rubric:: Contributors
 
