@@ -13,11 +13,11 @@
     g_strsplit(g_strdup_printf("%s %s", g_get_prgname(), args), " ", -1)
 
 #define cmd_error_out() \
-{ \
-    g_set_error(error, PU_COMMAND_ERROR, PU_COMMAND_ERROR_FAILED, \
-                "Command '%s' failed", G_STRFUNC); \
-    return FALSE; \
-}
+    { \
+        g_set_error(error, PU_COMMAND_ERROR, PU_COMMAND_ERROR_FAILED, \
+            "Command '%s' failed", G_STRFUNC); \
+        return FALSE; \
+    }
 
 static gboolean
 cmd_empty(PuCommandContext *context,
@@ -40,10 +40,10 @@ command_basic(void)
     gchar **arg_remaining = NULL;
 
     gchar **args = gen_argv("test");
-    PuCommandEntry entries[] =
-        { { "test", PU_COMMAND_ARG_NONE, cmd_empty,
-            "Test command description", NULL },
-          PU_COMMAND_ENTRY_NULL };
+    PuCommandEntry entries[] = {
+        { "test", PU_COMMAND_ARG_NONE, cmd_empty, "Test command description", NULL },
+        PU_COMMAND_ENTRY_NULL
+    };
 
     context = pu_command_context_new();
     g_assert_nonnull(context);
@@ -65,12 +65,11 @@ command_help(void)
     g_autoptr(GError) error = NULL;
     g_autofree gchar *str = NULL;
 
-    PuCommandEntry entries[] =
-        { { "foo", PU_COMMAND_ARG_NONE, cmd_empty,
-            "foo command description", NULL },
-          { "bar", PU_COMMAND_ARG_NONE, cmd_empty,
-            "bar command description", NULL },
-          PU_COMMAND_ENTRY_NULL };
+    PuCommandEntry entries[] = {
+        { "foo", PU_COMMAND_ARG_NONE, cmd_empty, "foo command description", NULL },
+        { "bar", PU_COMMAND_ARG_NONE, cmd_empty, "bar command description", NULL },
+        PU_COMMAND_ENTRY_NULL
+    };
 
     context = pu_command_context_new();
     g_assert_nonnull(context);
@@ -146,14 +145,13 @@ command_arg(void)
     gchar **args = NULL;
     gchar **arg_remaining = NULL;
 
-    PuCommandEntry entries[] =
-        { { "zero", PU_COMMAND_ARG_NONE, cmd_zero,
-            "command with zero arguments", NULL },
-          { "one", PU_COMMAND_ARG_FILENAME, cmd_one,
-            "command with one argument", NULL },
-          { "two", PU_COMMAND_ARG_FILENAME_ARRAY, cmd_two,
+    PuCommandEntry entries[] = {
+        { "zero", PU_COMMAND_ARG_NONE, cmd_zero, "command with zero arguments", NULL },
+        { "one", PU_COMMAND_ARG_FILENAME, cmd_one, "command with one argument", NULL },
+        { "two", PU_COMMAND_ARG_FILENAME_ARRAY, cmd_two,
             "command with two or more arguments", NULL },
-          PU_COMMAND_ENTRY_NULL };
+        PU_COMMAND_ENTRY_NULL
+    };
     gchar *args_success[] = {
         "zero",
         "one first",
@@ -207,10 +205,10 @@ command_version_option(void)
             &arg_version, "Print the program version", NULL },
         { NULL }
     };
-    PuCommandEntry entries[] =
-        { { "test", PU_COMMAND_ARG_NONE, cmd_empty,
-            "Test command description", NULL },
-          PU_COMMAND_ENTRY_NULL };
+    PuCommandEntry entries[] = {
+        { "test", PU_COMMAND_ARG_NONE, cmd_empty, "Test command description", NULL },
+        PU_COMMAND_ENTRY_NULL
+    };
 
     for (gsize i = 0; i < G_N_ELEMENTS(args_success); i++) {
         g_autoptr(PuCommandContext) context = NULL;
