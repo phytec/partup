@@ -42,9 +42,9 @@ sudo meson test --suite root -C build --print-errorlogs
 
 ## C Code Style
 
-- The C style is defined by `uncrustify.cfg` in the repository root. Run
-  `./tools/format.sh fix` after changing sources; CI checks with
-  `./tools/format.sh check`.
+- The C style is defined by `tools/format/uncrustify.cfg`. Run
+  `./tools/format/format.sh fix` after changing sources; CI checks with
+  `./tools/format/format.sh check`.
 - Follow the surrounding code: 4 spaces indentation, no tabs, return type on
   its own line in function definitions, no space between a function name and
   its opening parenthesis, `snake_case` naming.

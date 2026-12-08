@@ -6,8 +6,9 @@
 set -e
 
 UNCRUSTIFY=${UNCRUSTIFY:-uncrustify}
-ROOT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-CONFIG="$ROOT_DIR/uncrustify.cfg"
+SCRIPT_DIR=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+ROOT_DIR=$(CDPATH= cd -- "$SCRIPT_DIR/../.." && pwd)
+CONFIG="$SCRIPT_DIR/uncrustify.cfg"
 
 usage() {
     printf "\
@@ -15,7 +16,7 @@ Usage:
   %s check   Check that the C sources match the coding style
   %s fix     Format the C sources in place
 
-The style is described by uncrustify.cfg in the repository root. Set the
+The style is described by uncrustify.cfg next to this script. Set the
 UNCRUSTIFY variable to use a specific uncrustify binary.\n" \
         "$(basename "$0")" "$(basename "$0")"
 }

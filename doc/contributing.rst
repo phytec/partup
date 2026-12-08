@@ -13,17 +13,16 @@ Coding Style
 
 The C sources in ``src/`` and ``tests/`` follow the style described by the
 `uncrustify <https://uncrustify.sourceforge.net/>`_ configuration file
-``uncrustify.cfg`` in the repository root. Format your changes before
-submitting them:
+``tools/format/uncrustify.cfg``. Format your changes before submitting them:
 
 .. code-block:: sh
 
-   ./tools/format.sh fix
+   ./tools/format/format.sh fix
 
 The continuous integration checks the same rules with
-``./tools/format.sh check``, which lists the files that are not formatted and
-fails. Both commands need uncrustify to be installed; the configuration is
-verified with uncrustify 0.78.1 and 0.83.0.
+``./tools/format/format.sh check``, which lists the files that are not
+formatted and fails. Both commands need uncrustify to be installed; the
+configuration is verified with uncrustify 0.78.1 and 0.83.0.
 
 Some of the rules the configuration enforces:
 
