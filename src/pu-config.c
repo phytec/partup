@@ -407,12 +407,12 @@ pu_config_parse_globals(PuConfigPrivate *priv,
             }
 
             priv->supported_device_types = g_list_prepend(
-                    priv->supported_device_types, g_strdup(tv->data.string));
+                priv->supported_device_types, g_strdup(tv->data.string));
         }
     } else {
         for (gsize i = 0; default_device_types[i] != NULL; i++) {
             priv->supported_device_types = g_list_prepend(
-                    priv->supported_device_types, g_strdup((gchar *) default_device_types[i]));
+                priv->supported_device_types, g_strdup((gchar *) default_device_types[i]));
         }
     }
 

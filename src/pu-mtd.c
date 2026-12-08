@@ -568,11 +568,11 @@ pu_mtd_parse_partitions(PuMtd *mtd,
             }
             PuMtdInput *input = g_new0(PuMtdInput, 1);
             input->filename = pu_hash_table_lookup_string(
-                    value_input->data.mapping, "filename", "");
+                value_input->data.mapping, "filename", "");
             input->md5sum = pu_hash_table_lookup_string(
-                    value_input->data.mapping, "md5sum", "");
+                value_input->data.mapping, "md5sum", "");
             input->sha256sum = pu_hash_table_lookup_string(
-                    value_input->data.mapping, "sha256sum", "");
+                value_input->data.mapping, "sha256sum", "");
 
             path = pu_path_from_filename(input->filename, prefix, error);
             if (path == NULL)

@@ -5,7 +5,8 @@
 
 #include "pu-error.h"
 
-GQuark pu_error_quark(void)
+GQuark
+pu_error_quark(void)
 {
     return g_quark_from_static_string("pu_error_quark");
 }

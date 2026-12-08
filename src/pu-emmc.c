@@ -553,8 +553,8 @@ pu_emmc_write_data(PuFlash *flash,
 
                 if (!skip_checksums) {
                     output_checksum = pu_checksum_new_from_file(
-                            path, bin->input_offset * self->device->sector_size,
-                            G_CHECKSUM_SHA256, error);
+                        path, bin->input_offset * self->device->sector_size,
+                        G_CHECKSUM_SHA256, error);
                     g_debug("Verifying SHA256 sum of written output: %s",
                             output_checksum);
                     if (!pu_checksum_verify_raw_bootpart(self->device->path, 0,
@@ -706,7 +706,7 @@ pu_emmc_parse_mmc_controls(PuEmmc *emmc,
 
     GHashTable *mmc_control = value_mmc->data.mapping;
     emmc->mmc_controls = g_new0(PuEmmcControls, 1);
-    emmc->mmc_controls->hwreset=
+    emmc->mmc_controls->hwreset =
         pu_hash_table_lookup_string(mmc_control, "hwreset", NULL);
     emmc->mmc_controls->bootbus =
         pu_hash_table_lookup_string(mmc_control, "bootbus", NULL);
