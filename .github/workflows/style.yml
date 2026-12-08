@@ -1,0 +1,20 @@
+name: style
+
+on:
+  push:
+    branches: [ main ]
+  pull_request:
+    branches: [ main ]
+  workflow_dispatch:
+
+jobs:
+  uncrustify:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install uncrustify
+        run: |
+          sudo apt-get update
+          sudo apt-get install uncrustify
+      - name: Check C code style
+        run: ./tools/format.sh check
