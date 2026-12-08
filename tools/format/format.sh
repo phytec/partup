@@ -22,7 +22,6 @@ UNCRUSTIFY variable to use a specific uncrustify binary.\n" \
 }
 
 list_files() {
-    cd "$ROOT_DIR"
     git ls-files -- 'src/*.c' 'src/*.h' 'tests/*.c' 'tests/*.h'
 }
 
@@ -65,6 +64,8 @@ if ! command -v "$UNCRUSTIFY" > /dev/null; then
     printf 'Error: uncrustify not found, install it or set UNCRUSTIFY\n' >&2
     exit 1
 fi
+
+cd "$ROOT_DIR"
 
 case "$1" in
     check)
