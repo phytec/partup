@@ -369,7 +369,14 @@ The ``ubi`` mapping contains the following option:
 
    ``mkfs-extra-args`` :badge-type:`string` :badge-since:`5.0.0`
       Extra arguments to be passed to ``mkfs.ubifs``. See ``man mkfs.ubifs``
-      for allowed arguments.
+      for allowed arguments. Free-space fixup (``-F``) is a property of each
+      UBIFS filesystem, not of the MTD partition. It does not require reserving
+      extra space in the UBI device and is not needed when creating UBIFS on
+      the target volume and then copying or extracting files into it.
+
+      These arguments do not modify a prebuilt ``.ubifs`` image written to the
+      volume. If such an image needs free-space fixup, set ``-F`` when building
+      that image. The kernel performs the fixup on its first writable mount.
 
    ``expand`` :badge-type:`boolean` :badge-since:`5.0.0`
       Expand the volume to the rest of the UBI device. If multiple volumes are

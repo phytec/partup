@@ -39,7 +39,5 @@ partitions:
         - name: rootfs
           expand: true
           filesystem: ubifs
-          # -F makes the kernel fix up free space on first mount.
-          mkfs-extra-args: -F
           input:
             - filename: rootfs.tar
