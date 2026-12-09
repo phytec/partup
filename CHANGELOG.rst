@@ -31,7 +31,8 @@
    written directly to the volume. Volumes without a filesystem are written
    directly and are verified by reading the volume back. Several volumes may be
    marked as expanding, in which case the remaining space of the UBI device is
-   equally divided between them during installation.
+   equally divided between them during installation. Space for fixed-size
+   volumes is accounted for regardless of volume order in the layout.
 
    This needs the kernel's UBI and UBIFS modules to be available.
 

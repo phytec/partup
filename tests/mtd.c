@@ -7,6 +7,7 @@
 #include <glib/gstdio.h>
 #include "pu-error.h"
 #include "pu-mtd.h"
+#include "pu-ubi.h"
 
 /* The device path is only needed to construct the object. Parsing a layout
  * configuration never accesses the device itself, so no real MTD device is
@@ -118,6 +119,57 @@ mtd_ubi_input_and_partition(void)
     mtd_ubi_fail("config/ubi-input-and-partition.yaml", PU_ERROR_MTD_PARSE);
 }
 
+static void
+mtd_ubi_allocate_single_expander(void)
+{
+    g_autoptr(GError) error = NULL;
+    PuUbiVolume expanding = { .name = "rootfs", .expand = TRUE };
+    PuUbiVolume fixed = { .name = "kernel", .size = 1025 };
+    GList last = { .data = &fixed };
+    GList first = { .data = &expanding, .next = &last };
+    gint64 size = 0;
+
+    g_assert_true(pu_ubi_calculate_expanding_size(&first, 1024, 10, &size, &error));
+    g_assert_no_error(error);
+    g_assert_cmpint(size, ==, 8 * 1024);
+}
+
+static void
+mtd_ubi_allocate_multiple_expanders(void)
+{
+    g_autoptr(GError) error = NULL;
+    PuUbiVolume rootfs = { .name = "rootfs", .expand = TRUE };
+    PuUbiVolume data = { .name = "data", .expand = TRUE };
+    PuUbiVolume fixed = { .name = "kernel", .size = 1025 };
+    GList last = { .data = &data };
+    GList middle = { .data = &fixed, .next = &last };
+    GList first = { .data = &rootfs, .next = &middle };
+    gint64 size = 0;
+
+    /* Two LEBs for the fixed volume, four per expander, one left unused. */
+    g_assert_true(pu_ubi_calculate_expanding_size(&first, 1024, 11, &size, &error));
+    g_assert_no_error(error);
+    g_assert_cmpint(size, ==, 4 * 1024);
+}
+
+static void
+mtd_ubi_allocate_insufficient_capacity(void)
+{
+    g_autoptr(GError) error = NULL;
+    PuUbiVolume expanding = { .name = "rootfs", .expand = TRUE };
+    PuUbiVolume fixed = { .name = "kernel", .size = 1025 };
+    GList last = { .data = &fixed };
+    GList first = { .data = &expanding, .next = &last };
+    gint64 size = 0;
+
+    g_assert_false(pu_ubi_calculate_expanding_size(&first, 1024, 2, &size, &error));
+    g_assert_error(error, PU_ERROR, PU_ERROR_UBI_FORMAT);
+    g_clear_error(&error);
+
+    g_assert_false(pu_ubi_calculate_expanding_size(&last, 1024, 1, &size, &error));
+    g_assert_error(error, PU_ERROR, PU_ERROR_UBI_FORMAT);
+}
+
 int
 main(int argc,
      char *argv[])
@@ -133,6 +185,10 @@ main(int argc,
     g_test_add_func("/mtd/ubi/missing-size", mtd_ubi_missing_size);
     g_test_add_func("/mtd/ubi/missing-volumes", mtd_ubi_missing_volumes);
     g_test_add_func("/mtd/ubi/expand-multiple", mtd_ubi_expand_multiple);
+    g_test_add_func("/mtd/ubi/allocate/single-expander", mtd_ubi_allocate_single_expander);
+    g_test_add_func("/mtd/ubi/allocate/multiple-expanders", mtd_ubi_allocate_multiple_expanders);
+    g_test_add_func("/mtd/ubi/allocate/insufficient-capacity",
+                    mtd_ubi_allocate_insufficient_capacity);
     g_test_add_func("/mtd/ubi/unknown-type", mtd_ubi_unknown_type);
     g_test_add_func("/mtd/ubi/unknown-filesystem", mtd_ubi_unknown_filesystem);
     g_test_add_func("/mtd/ubi/input-too-big", mtd_ubi_input_too_big);

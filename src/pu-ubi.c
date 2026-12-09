@@ -469,83 +469,109 @@ pu_ubi_get_capacity(const gchar *ubi_node,
 }
 
 gboolean
+pu_ubi_calculate_expanding_size(const GList *volumes,
+                                gint64 leb_size,
+                                gint64 available_lebs,
+                                gint64 *expanding_size,
+                                GError **error)
+{
+    gint64 remaining_lebs = available_lebs;
+    guint num_expanding = 0;
+
+    g_return_val_if_fail(leb_size > 0, FALSE);
+    g_return_val_if_fail(available_lebs >= 0, FALSE);
+    g_return_val_if_fail(expanding_size != NULL, FALSE);
+    g_return_val_if_fail(error == NULL || *error == NULL, FALSE);
+
+    *expanding_size = 0;
+    for (const GList *v = volumes; v != NULL; v = v->next) {
+        const PuUbiVolume *volume = v->data;
+        gint64 fixed_lebs;
+
+        if (volume->expand) {
+            num_expanding++;
+            continue;
+        }
+
+        if (volume->size <= 0) {
+            g_set_error(error, PU_ERROR, PU_ERROR_UBI_FORMAT,
+                        "Volume '%s' must have a positive size", volume->name);
+            return FALSE;
+        }
+
+        /* Match UBI's rounding without overflowing on a large volume size. */
+        fixed_lebs = volume->size / leb_size + (volume->size % leb_size != 0);
+        if (fixed_lebs > remaining_lebs) {
+            g_set_error(error, PU_ERROR, PU_ERROR_UBI_FORMAT,
+                        "Not enough space for fixed UBI volume '%s': %"
+                        G_GINT64_FORMAT " LEBs needed, %" G_GINT64_FORMAT
+                        " available after accounting for earlier fixed volumes",
+                        volume->name, fixed_lebs, remaining_lebs);
+            return FALSE;
+        }
+        remaining_lebs -= fixed_lebs;
+    }
+
+    if (num_expanding > 0) {
+        gint64 expanding_lebs = remaining_lebs / num_expanding;
+
+        if (expanding_lebs == 0 || expanding_lebs > G_MAXINT64 / leb_size) {
+            g_set_error(error, PU_ERROR, PU_ERROR_UBI_FORMAT,
+                        "Cannot size %u expanding UBI volume(s) with %"
+                        G_GINT64_FORMAT " remaining LEBs of %" G_GINT64_FORMAT
+                        " bytes each", num_expanding, remaining_lebs, leb_size);
+            return FALSE;
+        }
+
+        *expanding_size = expanding_lebs * leb_size;
+        g_debug("%u expanding UBI volume(s), each of size %" G_GINT64_FORMAT
+                " LEBs", num_expanding, expanding_lebs);
+    }
+
+    return TRUE;
+}
+
+gboolean
 pu_ubi_create_volumes(const gchar *ubi_node,
                       GList *volumes,
                       GError **error)
 {
     gint64 leb_size = 0;
-    gint64 eraseblocks_available = 0;
-    gint64 fixed_lebs = 0;
-    gint64 expanding_lebs = 0;
-    guint num_expanding = 0;
+    gint64 available_lebs = 0;
+    gint64 expanding_size = 0;
 
     g_return_val_if_fail(ubi_node != NULL, FALSE);
     g_return_val_if_fail(error == NULL || *error == NULL, FALSE);
 
+    if (volumes == NULL)
+        return TRUE;
+
+    /* The attached UBI device already accounts for its own reservations. */
+    if (!pu_ubi_get_capacity(ubi_node, &leb_size, &available_lebs, error))
+        return FALSE;
+
+    if (!pu_ubi_calculate_expanding_size(volumes, leb_size, available_lebs,
+                                         &expanding_size, error)) {
+        g_prefix_error(error, "Failed sizing volumes on UBI device '%s': ", ubi_node);
+        return FALSE;
+    }
+
     for (GList *v = volumes; v != NULL; v = v->next) {
         const PuUbiVolume *volume = v->data;
-
-        if (volume->expand)
-            num_expanding++;
-    }
-
-    if (num_expanding > 0) {
-        if (!pu_ubi_get_capacity(ubi_node, &leb_size, &eraseblocks_available,
-                                 error))
-            return FALSE;
-
-        for (GList *v = volumes; v != NULL; v = v->next) {
-            const PuUbiVolume *volume = v->data;
-
-            if (volume->expand)
-                continue;
-
-            /* UBI rounds volume sizes up to whole logical eraseblocks. */
-            fixed_lebs += (volume->size + leb_size - 1) / leb_size;
-        }
-
-        if (eraseblocks_available - fixed_lebs < (gint64) num_expanding) {
-            g_set_error(error, PU_ERROR, PU_ERROR_UBI_FORMAT,
-                        "No space left for %u expanding UBI volume(s) on "
-                        "UBI device '%s': %" G_GINT64_FORMAT " eraseblocks "
-                        "available, %" G_GINT64_FORMAT " needed by volumes "
-                        "with a fixed size",
-                        num_expanding, ubi_node, eraseblocks_available,
-                        fixed_lebs);
-            return FALSE;
-        }
-
-        expanding_lebs = (eraseblocks_available - fixed_lebs) / num_expanding;
-        g_debug("%u expanding UBI volume(s), each of size %" G_GINT64_FORMAT
-                " LEBs", num_expanding, expanding_lebs);
-    }
-
-    for (GList *v = volumes; v != NULL; v = v->next) {
-        PuUbiVolume *volume = v->data;
         g_autofree gchar *cmd = NULL;
         g_autofree gchar *name = NULL;
-        g_autofree gchar *size = NULL;
+        gint64 size = volume->expand ? expanding_size : volume->size;
 
+        /* Use explicit sizes so creation order (and thus volume IDs) stays
+         * independent of which volumes expand. */
         name = g_shell_quote(volume->name);
 
-        if (volume->expand) {
-            /* A single expanding volume is created with the maximum size, so
-             * that UBI itself accounts for its volume table overhead. Several
-             * expanding volumes share the available space equally. */
-            if (num_expanding == 1)
-                size = g_strdup("-m");
-            else
-                size = g_strdup_printf("-s %" G_GINT64_FORMAT,
-                                       expanding_lebs * leb_size);
-        } else {
-            size = g_strdup_printf("-s %" G_GINT64_FORMAT, volume->size);
-        }
-
         if (volume->type == PU_UBI_VOLUME_TYPE_STATIC)
-            cmd = g_strdup_printf("ubimkvol %s -N %s -t static %s",
+            cmd = g_strdup_printf("ubimkvol %s -N %s -t static -s %" G_GINT64_FORMAT,
                                   ubi_node, name, size);
         else
-            cmd = g_strdup_printf("ubimkvol %s -N %s %s", ubi_node, name, size);
+            cmd = g_strdup_printf("ubimkvol %s -N %s -s %" G_GINT64_FORMAT,
+                                  ubi_node, name, size);
 
         g_debug("Creating UBI volume '%s'", volume->name);
 

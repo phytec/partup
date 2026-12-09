@@ -48,6 +48,11 @@ gboolean pu_ubi_format(const gchar *mtd_path,
 gboolean pu_ubi_attach(guint mtd_devnum,
                        gchar **ubi_node,
                        GError **error);
+gboolean pu_ubi_calculate_expanding_size(const GList *volumes,
+                                         gint64 leb_size,
+                                         gint64 available_lebs,
+                                         gint64 *expanding_size,
+                                         GError **error);
 gboolean pu_ubi_create_volumes(const gchar *ubi_node,
                                GList *volumes,
                                GError **error);
