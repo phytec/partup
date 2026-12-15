@@ -1,0 +1,393 @@
+# Plan: Harden NAND and UBI support
+
+**Branch:** `wip-nand-support-2`
+**Base:** `origin/main`
+**Goal:** Make NAND and UBI installation reliable, safe, testable and ready for
+merging into `main`.
+
+The implementation should preserve the existing architecture, avoid unnecessary
+dependencies and address the findings from the branch review in order of
+priority.
+
+## 1. Fix UBI device discovery and capacity calculation — P0
+
+**Files:**
+- `src/pu-ubi.c`
+- `src/pu-ubi.h`
+- `tests/mtd.c`
+- `tests/meson.build`
+
+**Tasks:**
+
+- [ ] Replace the incorrect sysfs attribute `mtd_dev` with `mtd_num`.
+- [ ] Replace the incorrect sysfs attribute `leb_size` with `eraseblock_size`.
+- [ ] Verify all remaining sysfs attributes against the Linux UBI ABI.
+- [ ] Distinguish between an unattached UBI device and failed device discovery.
+- [ ] Propagate meaningful errors using `GError`.
+- [ ] Make sysfs discovery and capacity reading independently testable without
+      accessing real devices.
+- [ ] Add regression tests using a temporary, simulated sysfs directory.
+
+**Acceptance criteria:**
+
+- An attached UBI device is correctly identified by its MTD number.
+- Logical eraseblock size and available capacity are correctly retrieved.
+- Missing, malformed and inaccessible attributes are handled appropriately.
+- All tests run without root privileges.
+
+## 2. Strengthen layout configuration validation — P1
+
+**Files:**
+- `src/pu-mtd.c`
+- `src/pu-ubi.c`
+- `src/pu-error.h`
+- `tests/mtd.c`
+- `tests/config/*.yaml`
+
+**Tasks:**
+
+- [ ] Reject partitions combining `erase: false` with `ubi`.
+- [ ] Reject multiple inputs for volumes without a filesystem.
+- [ ] Reject duplicate volume names within the same UBI device.
+- [ ] Reject empty volume names.
+- [ ] Validate the maximum volume name length against the Linux UBI limit of
+      127 bytes.
+- [ ] Reject invalid or non-positive fixed volume sizes.
+- [ ] Define consistent semantics for combining `size` and `expand`.
+- [ ] Reject prebuilt UBIFS images appearing after other volume inputs.
+- [ ] Add negative and positive configuration tests for each validation rule.
+- [ ] Ensure invalid configurations fail before any destructive operation.
+
+**Proposed configuration decisions:**
+
+| Configuration | Behavior |
+|---|---|
+| `erase: false` with `ubi` | Reject |
+| Multiple raw volume inputs | Reject |
+| Duplicate volume names | Reject |
+| `size` combined with `expand: true` | Reject |
+| Prebuilt UBIFS image as first input | Allow |
+| Prebuilt UBIFS image after other inputs | Reject |
+| Files copied after a prebuilt UBIFS image | Allow |
+
+**Risk:** Stricter validation may reject layouts previously accepted by the
+development branch. Document these decisions explicitly.
+
+## 3. Ensure reliable mount handling and cleanup — P1
+
+**Files:**
+- `src/pu-ubi.c`
+- `src/pu-mount.c`
+- `src/pu-mount.h`
+- `tests/mtd.c`
+- `tests/mount-root.c` or a dedicated new test file
+
+**Tasks:**
+
+- [ ] Stop using configuration-provided volume names directly as mount directory
+      names.
+- [ ] Create unique mount directories underneath the existing mount prefix.
+- [ ] Introduce a common cleanup path for UBIFS operations.
+- [ ] Track whether a filesystem is currently mounted.
+- [ ] Attempt to unmount filesystems on every error path.
+- [ ] Remove temporary mount directories after successful unmounting.
+- [ ] Preserve the original error when cleanup also fails.
+- [ ] Avoid repeated mounting and unmounting between consecutive filesystem
+      inputs where practical.
+- [ ] Add tests for cleanup following extraction, copying and verification
+      failures.
+
+**Acceptance criteria:**
+
+- Failed installations do not unnecessarily leave mounted UBIFS volumes behind.
+- Mount directory paths cannot be influenced through volume names.
+- Installation retries do not require manual cleanup under normal failure
+  conditions.
+
+## 4. Improve volume allocation and size validation — P1
+
+**Files:**
+- `src/pu-ubi.c`
+- `src/pu-ubi.h`
+- `tests/mtd.c`
+
+**Tasks:**
+
+- [ ] Preserve the existing LEB-based allocation algorithm.
+- [ ] Preserve fixed-volume reservation before calculating expanding volume
+      sizes.
+- [ ] Validate raw input sizes against the final calculated volume capacity.
+- [ ] Validate prebuilt UBIFS image sizes against the final calculated volume
+      capacity.
+- [ ] Perform capacity validation before creating any volumes.
+- [ ] Improve insufficient-capacity error messages to include volume names,
+      required sizes and available capacity.
+- [ ] Extend allocation tests to cover boundary conditions and arithmetic
+      overflow.
+
+**Additional test cases:**
+
+- [ ] Exactly sufficient capacity.
+- [ ] No remaining capacity for expanding volumes.
+- [ ] Fewer remaining LEBs than expanding volumes.
+- [ ] Multiple fixed volumes requiring rounding.
+- [ ] Expanding volumes before and after fixed volumes.
+- [ ] Uneven division of remaining LEBs.
+- [ ] Oversized raw input on an expanding volume.
+- [ ] Oversized prebuilt UBIFS image.
+
+**Risk:** Actual usable UBI capacity is only known after formatting and
+attachment. Device-dependent validation cannot always occur before the original
+partition contents are erased.
+
+## 5. Improve input classification and UBIFS image handling — P2
+
+**Files:**
+- `src/pu-ubi.c`
+- `src/pu-utils.c`
+- `src/pu-utils.h`
+- `src/pu-emmc.c` if sharing the implementation
+- `tests/utils.c`
+- `tests/mtd.c`
+
+**Tasks:**
+
+- [ ] Replace unanchored regular expressions used for input classification.
+- [ ] Classify inputs using their basename rather than their complete path.
+- [ ] Recognize supported archive extensions explicitly.
+- [ ] Recognize `.ubifs` images using an exact suffix match.
+- [ ] Introduce a shared classification helper where appropriate.
+- [ ] Skip `mkfs.ubifs` when the first input is a prebuilt UBIFS image.
+- [ ] Retain the initial writable mount of prebuilt UBIFS images.
+- [ ] Preserve ordinary file-copy and archive-extraction behavior.
+- [ ] Add regression tests for misleading filenames and directory names.
+
+**Example classification matrix:**
+
+| Input | Expected handling |
+|---|---|
+| `rootfs.tar` | Extract archive |
+| `rootfs.tar.gz` | Extract archive |
+| `rootfs.tar.xz` | Extract archive |
+| `rootfs.ubifs` | Write filesystem image |
+| `startup.sh` | Copy file |
+| `target.bin` | Copy file |
+| `/tmp/target/Image` | Copy file |
+| `rootfs.ubifs.backup` | Copy file |
+
+**Risk:** Changing existing eMMC input classification may affect backward
+compatibility. Keep unrelated behavioral changes separate.
+
+## 6. Improve external command argument handling — P2
+
+**Files:**
+- `src/pu-ubi.c`
+- `src/pu-utils.c`
+- `src/pu-utils.h`
+- `tests/utils.c`
+
+**Tasks:**
+
+- [ ] Review all newly introduced external command invocations.
+- [ ] Ensure filenames, volume names and device paths are passed as individual
+      arguments.
+- [ ] Prefer an argv-based spawning helper where practical.
+- [ ] Otherwise, consistently use `g_shell_quote()` for individual arguments.
+- [ ] Preserve intentional argument splitting for `mkfs-extra-args`.
+- [ ] Return meaningful errors when commands fail.
+- [ ] Add tests covering whitespace, quotes and special characters in filenames.
+
+**Commands to review:**
+
+- `ubiformat`
+- `ubiattach`
+- `ubidetach`
+- `ubimkvol`
+- `ubiupdatevol`
+- `mkfs.ubifs`
+- `tar`
+
+**Acceptance criteria:** Valid filenames containing spaces or quotation marks do
+not alter command argument boundaries.
+
+## 7. Improve memory ownership and code maintainability — P3
+
+**Files:**
+- `src/pu-mtd.c`
+- `src/pu-ubi.c`
+- `src/pu-ubi.h`
+
+**Tasks:**
+
+- [ ] Introduce `pu_mtd_input_free()`.
+- [ ] Introduce `pu_mtd_partition_free()`.
+- [ ] Use `G_DEFINE_AUTOPTR_CLEANUP_FUNC()` for partially constructed objects.
+- [ ] Free partially parsed volume lists on failure.
+- [ ] Release the `PuMtd` object when its constructor fails.
+- [ ] Replace manual list cleanup loops with `g_list_free_full()` where
+      appropriate.
+- [ ] Review ownership of dynamically allocated filenames and paths.
+- [ ] Remove unnecessary allocations.
+- [ ] Reduce duplicated checksum verification logic where practical.
+- [ ] Keep the current separation between MTD and UBI modules.
+
+**Scope restriction:** Avoid a major module restructuring or unrelated
+refactoring. Introduce shared helpers only where they provide a clear benefit.
+
+## 8. Update documentation and release notes — P2
+
+**Files:**
+- `doc/layout-config-reference.rst`
+- `doc/layout-config-examples.rst`
+- `doc/data/layout-ubi-nand.yaml`
+- `doc/usage.rst`
+- `CHANGELOG.rst`
+
+**Tasks:**
+
+- [ ] Correct the documented UBI volume name length.
+- [ ] Document volume name uniqueness requirements.
+- [ ] Document the incompatibility between `erase: false` and `ubi`.
+- [ ] Clarify `size` and `expand` semantics.
+- [ ] Document raw volume input restrictions.
+- [ ] Document prebuilt UBIFS image ordering restrictions.
+- [ ] Explain UBIFS resizing limitations imposed by the image's maximum LEB
+      count.
+- [ ] Clarify when `mkfs-extra-args` applies.
+- [ ] Correct the NAND example's mismatch between its partition size and
+      comment.
+- [ ] Distinguish raw MTD devices from block devices incorporating a flash
+      translation layer.
+- [ ] Document required runtime utilities and kernel prerequisites.
+- [ ] Update the upcoming release's changelog for user-visible changes.
+- [ ] Build the documentation with warnings treated as errors.
+
+## 9. Introduce isolated UBI integration testing — P1
+
+**Files:**
+- `tests/ubi-root.c` — new
+- `tests/meson.build`
+- `tests/config/ubi-*.yaml`
+- `.github/workflows/system-tests.yml` if suitable
+- Additional isolated test infrastructure as required
+
+**Tasks:**
+
+- [ ] Evaluate `nandsim` and `mtdram` for integration testing.
+- [ ] Select a disposable VM or dedicated isolated CI environment.
+- [ ] Ensure tests cannot operate on physical MTD devices.
+- [ ] Require explicit selection of the simulated test environment.
+- [ ] Verify that the simulation supports the required MTD partition operations.
+- [ ] Implement reliable setup and teardown.
+- [ ] Add end-to-end installation tests.
+- [ ] Integrate tests into CI only after confirming environment isolation.
+
+**Integration test matrix:**
+
+| Scenario | Expected result |
+|---|---|
+| Initial UBI installation | Successful formatting and attachment |
+| Reinstallation | Existing UBI device detached correctly |
+| Static volume | Raw content matches input |
+| Dynamic raw volume | Raw content matches input |
+| UBIFS archive | Extracted files match input |
+| Prebuilt UBIFS image | Mountable filesystem |
+| Empty UBIFS volume | Valid empty filesystem |
+| Multiple expanding volumes | Correct equal LEB distribution |
+| Mixed fixed and expanding volumes | Fixed capacity reserved correctly |
+| Insufficient capacity | Controlled failure |
+| Checksum mismatch | Controlled failure |
+| Failed extraction | Filesystem cleanup performed |
+
+**Safety requirement:** Never run these integration tests against physical
+devices or automatically load NAND simulation modules on the development
+machine. Obtain separate approval before executing privileged tests.
+
+## 10. Build, test and validate
+
+Run the user test suite after every source change.
+
+**Configure the build if necessary:**
+
+```sh
+meson setup build --buildtype=debug
+```
+
+**Compile:**
+
+```sh
+meson compile -C build
+```
+
+**Run unprivileged tests:**
+
+```sh
+meson test --suite user -C build --print-errorlogs
+```
+
+**Build documentation:**
+
+```sh
+sphinx-build -W -b html doc build/doc/html
+```
+
+**Check changes:**
+
+```sh
+git diff --check
+git diff --stat origin/main...HEAD
+git status --short
+```
+
+**Run privileged tests only after separate safety approval:**
+
+```sh
+sudo meson test --suite root -C build --print-errorlogs
+```
+
+Optionally perform memory validation using existing sanitizer or Valgrind
+tooling if available, without introducing mandatory dependencies.
+
+## 11. Organize changes into logical commits
+
+Keep each change independently buildable and testable. Include associated
+regression tests with each behavioral fix.
+
+Suggested commit sequence:
+
+```text
+src: ubi: Fix sysfs attributes for device discovery and capacity
+src: ubi: Propagate errors during UBI device discovery
+src: mtd: Reject UBI partitions with erase disabled
+src: ubi: Validate volume names and input combinations
+src: ubi: Ensure UBIFS mounts are cleaned up on failure
+src: ubi: Validate input against calculated volume capacity
+src: ubi: Improve input file type detection
+src: ubi: Skip formatting before writing UBIFS images
+src: ubi: Handle external command arguments safely
+src: mtd: Improve partition and input memory ownership
+tests: ubi: Add isolated UBI installation tests
+doc: ubi: Clarify volume configuration and installation
+CHANGELOG: Update NAND and UBI support release notes
+```
+
+Use signed-off commits and follow the existing repository conventions. Do not
+rewrite pushed history, push changes or create release tags.
+
+## Definition of done
+
+- [ ] Both blocking sysfs defects are resolved.
+- [ ] Invalid layouts are rejected before destructive operations wherever
+      possible.
+- [ ] No configuration silently causes unintended erasure or input overwrites.
+- [ ] Filesystem and mount resources are cleaned up on failure.
+- [ ] Volume allocation is validated against actual device capacity.
+- [ ] Raw and filesystem input handling is covered by regression tests.
+- [ ] All unprivileged tests pass.
+- [ ] Isolated UBI integration tests pass in an approved environment.
+- [ ] Documentation builds without warnings.
+- [ ] No new mandatory dependencies are introduced without approval.
+- [ ] Changes are focused, reviewable and consistent with `AGENTS.md`.
+
+**Recommended execution order:** Complete steps 1–4 first, followed by steps
+5–9. Perform validation continuously throughout implementation.
