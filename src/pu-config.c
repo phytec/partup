@@ -5,6 +5,7 @@
 
 #define G_LOG_DOMAIN "partup-config"
 
+#include <errno.h>
 #include <glib.h>
 #include <gio/gio.h>
 #include <gmodule.h>
@@ -66,6 +67,26 @@ static gboolean pu_config_parse_sequence(PuConfig *config,
 static void pu_config_free_mapping(GHashTable *mapping);
 static void pu_config_free_sequence(GList *sequence);
 
+static gboolean
+pu_config_parse_integer(PuConfigPrivate *priv,
+                        PuConfigValue *value,
+                        const gchar *str,
+                        gint base)
+{
+    gchar *end;
+
+    errno = 0;
+    value->data.integer = g_ascii_strtoll(str, &end, base);
+    if (errno == ERANGE || end == str || *end) {
+        priv->parser.problem = "Invalid or out-of-range integer";
+        return FALSE;
+    }
+
+    value->type = base == 10 ? PU_CONFIG_VALUE_TYPE_INTEGER_10 :
+                              PU_CONFIG_VALUE_TYPE_INTEGER_16;
+    return TRUE;
+}
+
 gboolean
 pu_config_parse_scalar(PuConfig *config,
                        PuConfigValue *value)
@@ -86,11 +107,11 @@ pu_config_parse_scalar(PuConfig *config,
             value->data.boolean = g_str_equal(g_ascii_strdown(v, -1), "true");
             value->type = PU_CONFIG_VALUE_TYPE_BOOLEAN;
         } else if (g_regex_match_simple(PU_CONFIG_TAG_REGEX_INTEGER_10, v, 0, 0)) {
-            value->data.integer = g_ascii_strtoll(v, NULL, 10);
-            value->type = PU_CONFIG_VALUE_TYPE_INTEGER_10;
+            if (!pu_config_parse_integer(priv, value, v, 10))
+                return FALSE;
         } else if (g_regex_match_simple(PU_CONFIG_TAG_REGEX_INTEGER_16, v, 0, 0)) {
-            value->data.integer = g_ascii_strtoll(v, NULL, 16);
-            value->type = PU_CONFIG_VALUE_TYPE_INTEGER_16;
+            if (!pu_config_parse_integer(priv, value, v, 16))
+                return FALSE;
         } else if (g_regex_match_simple(PU_CONFIG_TAG_REGEX_FLOAT, v, 0, 0)) {
             value->data.number = g_ascii_strtod(v, NULL);
             value->type = PU_CONFIG_VALUE_TYPE_FLOAT;
@@ -106,8 +127,8 @@ pu_config_parse_scalar(PuConfig *config,
             value->data.string = g_strdup((gchar *) priv->event.data.scalar.value);
             value->type = PU_CONFIG_VALUE_TYPE_STRING;
         } else if (g_str_equal(tag, YAML_INT_TAG)) {
-            value->data.integer = g_ascii_strtoll((gchar *) priv->event.data.scalar.value, NULL, 10);
-            value->type = PU_CONFIG_VALUE_TYPE_INTEGER_10;
+            if (!pu_config_parse_integer(priv, value, v, 10))
+                return FALSE;
         } else if (g_str_equal(tag, YAML_BOOL_TAG)) {
             value->data.boolean = g_str_equal(g_ascii_strdown((gchar *) priv->event.data.scalar.value, -1), "true");
             value->type = PU_CONFIG_VALUE_TYPE_BOOLEAN;
@@ -151,21 +172,24 @@ pu_config_parse_mapping(PuConfig *config,
         value = g_new0(PuConfigValue, 1);
         switch (priv->event.type) {
         case YAML_SCALAR_EVENT:
-            if (!pu_config_parse_scalar(config, value))
+            if (!pu_config_parse_scalar(config, value)) {
+                g_free(key);
+                g_free(value);
                 return FALSE;
+            }
             g_hash_table_insert(*mapping, key, value);
             break;
         case YAML_MAPPING_START_EVENT:
-            if (!pu_config_parse_mapping(config, &value->data.mapping))
-                return FALSE;
             value->type = PU_CONFIG_VALUE_TYPE_MAPPING;
             g_hash_table_insert(*mapping, key, value);
+            if (!pu_config_parse_mapping(config, &value->data.mapping))
+                return FALSE;
             break;
         case YAML_SEQUENCE_START_EVENT:
-            if (!pu_config_parse_sequence(config, &value->data.sequence))
-                return FALSE;
             value->type = PU_CONFIG_VALUE_TYPE_SEQUENCE;
             g_hash_table_insert(*mapping, key, value);
+            if (!pu_config_parse_sequence(config, &value->data.sequence))
+                return FALSE;
             break;
         default:
             g_critical("Unexpected YAML event %d occured", priv->event.type);
@@ -202,21 +226,23 @@ pu_config_parse_sequence(PuConfig *config,
         value = g_new0(PuConfigValue, 1);
         switch (priv->event.type) {
         case YAML_SCALAR_EVENT:
-            if (!pu_config_parse_scalar(config, value))
+            if (!pu_config_parse_scalar(config, value)) {
+                g_free(value);
                 return FALSE;
+            }
             *sequence = g_list_prepend(*sequence, value);
             break;
         case YAML_MAPPING_START_EVENT:
-            if (!pu_config_parse_mapping(config, &value->data.mapping))
-                return FALSE;
             value->type = PU_CONFIG_VALUE_TYPE_MAPPING;
             *sequence = g_list_prepend(*sequence, value);
+            if (!pu_config_parse_mapping(config, &value->data.mapping))
+                return FALSE;
             break;
         case YAML_SEQUENCE_START_EVENT:
-            if (!pu_config_parse_sequence(config, &value->data.sequence))
-                return FALSE;
             value->type = PU_CONFIG_VALUE_TYPE_SEQUENCE;
             *sequence = g_list_prepend(*sequence, value);
+            if (!pu_config_parse_sequence(config, &value->data.sequence))
+                return FALSE;
             break;
         default:
             g_critical("Unexpected YAML event %d occured", priv->event.type);
@@ -461,6 +487,7 @@ pu_config_new_from_file(const gchar *filename,
             if (!pu_config_parse_mapping(config, &priv->root)) {
                 g_set_error(error, PU_ERROR, PU_ERROR_CONFIG_PARSING_FAILED,
                             "Failed parsing with error: %s", priv->parser.problem);
+                g_object_unref(config);
                 return NULL;
             }
             break;

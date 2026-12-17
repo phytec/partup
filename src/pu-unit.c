@@ -3,6 +3,7 @@
  * Copyright (c) 2025 PHYTEC Messtechnik GmbH
  */
 
+#include <errno.h>
 #include "pu-unit.h"
 
 typedef struct _PuUnitFactor {
@@ -36,26 +37,25 @@ pu_unit_get_factor(const gchar *unit)
 gboolean
 pu_unit_parse_bytes(const gchar *str, gint64 *bytes)
 {
-    g_autofree gchar *digits = NULL;
-    g_autofree gchar *unit = NULL;
-    gsize unit_len;
-    gsize unit_idx;
+    gchar *end;
+    gint64 count;
+    gint64 factor;
 
-    for (gsize i = 0; str[i] != 0; i++) {
-        if (g_ascii_ispunct(str[i]))
-            return FALSE;
-    }
+    g_return_val_if_fail(str != NULL, FALSE);
+    g_return_val_if_fail(bytes != NULL, FALSE);
 
-    for (unit_idx = 0; str[unit_idx] != 0 && g_ascii_isdigit(str[unit_idx]); unit_idx++);
+    if (!g_ascii_isdigit(*str))
+        return FALSE;
 
-    unit_len = strlen(str + unit_idx);
-    if (unit_len)
-        unit = g_strdup(str + unit_idx);
-    else
-        unit = g_strdup("B");
+    errno = 0;
+    count = g_ascii_strtoll(str, &end, 10);
+    if (errno == ERANGE)
+        return FALSE;
 
-    digits = g_strndup(str, strlen(str) - unit_len);
-    *bytes = g_ascii_strtoll(digits, NULL, 10) * pu_unit_get_factor(unit);
+    factor = *end ? pu_unit_get_factor(end) : 1;
+    if (factor <= 0 || count > G_MAXINT64 / factor)
+        return FALSE;
 
-    return *bytes >= 0;
+    *bytes = count * factor;
+    return TRUE;
 }

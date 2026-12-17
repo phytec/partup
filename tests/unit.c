@@ -49,6 +49,14 @@ unit_parse_bytes(void)
     g_assert_true(pu_unit_parse_bytes("560TB", &out));
     g_assert_cmpint(out, ==, 560LL * 1000LL * 1000LL * 1000LL * 1000LL);
 
+    g_assert_true(pu_unit_parse_bytes("9223372036854775807B", &out));
+    g_assert_cmpint(out, ==, G_MAXINT64);
+
+    g_assert_false(pu_unit_parse_bytes("", &out));
+    g_assert_false(pu_unit_parse_bytes("MiB", &out));
+    g_assert_false(pu_unit_parse_bytes("0XB", &out));
+    g_assert_false(pu_unit_parse_bytes("9223372036854775808B", &out));
+    g_assert_false(pu_unit_parse_bytes("8796093022208MiB", &out));
     g_assert_false(pu_unit_parse_bytes("-1", &out));
     g_assert_false(pu_unit_parse_bytes("-8.56", &out));
     g_assert_false(pu_unit_parse_bytes("2.1", &out));
