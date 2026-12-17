@@ -40,6 +40,8 @@ gboolean pu_ubi_parse_volumes(GHashTable *ubi,
                               GError **error);
 void pu_ubi_volumes_free(GList *volumes);
 
+gchar *pu_ubi_find_device(const gchar *sysfs_dir,
+                          guint mtd_num);
 gchar * pu_ubi_get_ubi_node(guint mtd_devnum);
 gboolean pu_ubi_detach(guint mtd_devnum,
                        GError **error);

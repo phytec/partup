@@ -6,6 +6,7 @@ tests = [
   'file',
   'mtd',
   'package',
+  'ubi',
   'unit',
   'utils'
 ]

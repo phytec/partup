@@ -269,13 +269,16 @@ pu_ubi_parse_volumes(GHashTable *ubi,
     return TRUE;
 }
 
-static gchar *
-find_ubi_node(guint mtd_devnum)
+gchar *
+pu_ubi_find_device(const gchar *sysfs_dir,
+                   guint mtd_num)
 {
     g_autoptr(GDir) dir = NULL;
     const gchar *name;
 
-    dir = g_dir_open("/sys/class/ubi", 0, NULL);
+    g_return_val_if_fail(sysfs_dir != NULL, NULL);
+
+    dir = g_dir_open(sysfs_dir, 0, NULL);
     if (!dir)
         return NULL;
 
@@ -287,11 +290,11 @@ find_ubi_node(guint mtd_devnum)
         if (!g_str_has_prefix(name, "ubi") || strchr(name, '_'))
             continue;
 
-        filename = g_build_filename("/sys/class/ubi", name, "mtd_dev", NULL);
+        filename = g_build_filename(sysfs_dir, name, "mtd_num", NULL);
         if (!pu_file_read_int64(filename, &value, NULL))
             continue;
 
-        if (value == (gint64) mtd_devnum)
+        if (value == (gint64) mtd_num)
             return g_strdup_printf("/dev/%s", name);
     }
 
@@ -336,7 +339,7 @@ find_volume_node(const gchar *ubi_node,
 gchar *
 pu_ubi_get_ubi_node(guint mtd_devnum)
 {
-    return find_ubi_node(mtd_devnum);
+    return pu_ubi_find_device("/sys/class/ubi", mtd_devnum);
 }
 
 gboolean
@@ -348,7 +351,7 @@ pu_ubi_detach(guint mtd_devnum,
 
     g_return_val_if_fail(error == NULL || *error == NULL, FALSE);
 
-    ubi_node = find_ubi_node(mtd_devnum);
+    ubi_node = pu_ubi_find_device("/sys/class/ubi", mtd_devnum);
     if (!ubi_node) {
         g_debug("No UBI device attached to MTD %u", mtd_devnum);
         return TRUE;
@@ -406,7 +409,7 @@ pu_ubi_attach(guint mtd_devnum,
         return FALSE;
     }
 
-    *ubi_node = find_ubi_node(mtd_devnum);
+    *ubi_node = pu_ubi_find_device("/sys/class/ubi", mtd_devnum);
     if (*ubi_node == NULL) {
         g_set_error(error, PU_ERROR, PU_ERROR_UBI_FORMAT,
                     "Failed finding UBI device of MTD %u", mtd_devnum);
