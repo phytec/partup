@@ -23,7 +23,7 @@ typedef struct _PuUbiVolumeInput {
     gchar *sha256sum;
 
     /* Internal members */
-    gsize _size;
+    goffset _size;
 } PuUbiVolumeInput;
 typedef struct _PuUbiVolume {
     gchar *name;
@@ -77,11 +77,12 @@ gboolean pu_ubi_format(const gchar *mtd_path,
 gboolean pu_ubi_attach(guint mtd_devnum,
                        gchar **ubi_node,
                        GError **error);
-gboolean pu_ubi_calculate_expanding_size(const GList *volumes,
-                                         gint64 leb_size,
-                                         gint64 available_lebs,
-                                         gint64 *expanding_size,
-                                         GError **error);
+/* Validate all reservations and direct inputs, and return bytes per expander. */
+gboolean pu_ubi_plan_volumes(const GList *volumes,
+                             gint64 leb_size,
+                             gint64 available_lebs,
+                             gint64 *expanding_size,
+                             GError **error);
 gboolean pu_ubi_create_volumes(const gchar *ubi_node,
                                GList *volumes,
                                GError **error);

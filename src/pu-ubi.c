@@ -329,9 +329,9 @@ pu_ubi_parse_volumes(GHashTable *ubi,
             for (GList *i = volume->input; i != NULL; i = i->next) {
                 const PuUbiVolumeInput *in = i->data;
 
-                if ((gint64) in->_size > volume->size) {
+                if (in->_size > volume->size) {
                     g_set_error(error, PU_ERROR, PU_ERROR_UBI_PARSE,
-                                "Input file '%s' (%" G_GSIZE_FORMAT " bytes) "
+                                "Input file '%s' (%" G_GOFFSET_FORMAT " bytes) "
                                 "exceeds size of volume '%s' "
                                 "(%" G_GINT64_FORMAT " bytes)",
                                 in->filename, in->_size, volume->name,
@@ -597,14 +597,51 @@ pu_ubi_get_capacity(const gchar *sysfs_dir,
     return TRUE;
 }
 
+static gint64
+pu_ubi_bytes_to_lebs(gint64 size,
+                    gint64 leb_size)
+{
+    return size / leb_size + (size % leb_size != 0);
+}
+
+static gboolean
+pu_ubi_validate_volume_inputs(const PuUbiVolume *volume,
+                              gint64 volume_lebs,
+                              gint64 leb_size,
+                              GError **error)
+{
+    for (const GList *i = volume->input; i != NULL; i = i->next) {
+        const PuUbiVolumeInput *input = i->data;
+
+        /* Files copied or extracted into UBIFS do not map directly to LEBs. */
+        if (volume->filesystem && !pu_ubi_is_ubifs_image(input->filename))
+            continue;
+
+        if (pu_ubi_bytes_to_lebs(input->_size, leb_size) > volume_lebs) {
+            /* Capacity is smaller than the input size, so this cannot overflow. */
+            gint64 capacity = volume_lebs * leb_size;
+
+            g_set_error(error, PU_ERROR, PU_ERROR_UBI_FORMAT,
+                        "%s '%s' requires %" G_GOFFSET_FORMAT " bytes, but "
+                        "volume '%s' has only %" G_GINT64_FORMAT " bytes available",
+                        volume->filesystem ? "UBIFS image" : "Raw input",
+                        input->filename, input->_size, volume->name, capacity);
+            return FALSE;
+        }
+    }
+
+    return TRUE;
+}
+
 gboolean
-pu_ubi_calculate_expanding_size(const GList *volumes,
-                                gint64 leb_size,
-                                gint64 available_lebs,
-                                gint64 *expanding_size,
-                                GError **error)
+pu_ubi_plan_volumes(const GList *volumes,
+                    gint64 leb_size,
+                    gint64 available_lebs,
+                    gint64 *expanding_size,
+                    GError **error)
 {
     gint64 remaining_lebs = available_lebs;
+    gint64 expanding_lebs = 0;
     guint num_expanding = 0;
 
     g_return_val_if_fail(leb_size > 0, FALSE);
@@ -629,29 +666,54 @@ pu_ubi_calculate_expanding_size(const GList *volumes,
         }
 
         /* Match UBI's rounding without overflowing on a large volume size. */
-        fixed_lebs = volume->size / leb_size + (volume->size % leb_size != 0);
+        fixed_lebs = pu_ubi_bytes_to_lebs(volume->size, leb_size);
         if (fixed_lebs > remaining_lebs) {
             g_set_error(error, PU_ERROR, PU_ERROR_UBI_FORMAT,
                         "Not enough space for fixed UBI volume '%s': %"
-                        G_GINT64_FORMAT " LEBs needed, %" G_GINT64_FORMAT
-                        " available after accounting for earlier fixed volumes",
-                        volume->name, fixed_lebs, remaining_lebs);
+                        G_GINT64_FORMAT " bytes require %" G_GINT64_FORMAT
+                        " LEBs, but only %" G_GINT64_FORMAT " LEBs are available "
+                        "after accounting for earlier fixed volumes",
+                        volume->name, volume->size, fixed_lebs, remaining_lebs);
             return FALSE;
         }
         remaining_lebs -= fixed_lebs;
     }
 
-    if (num_expanding > 0) {
-        gint64 expanding_lebs = remaining_lebs / num_expanding;
+    if (num_expanding > 0)
+        expanding_lebs = remaining_lebs / num_expanding;
 
-        if (expanding_lebs == 0 || expanding_lebs > G_MAXINT64 / leb_size) {
-            g_set_error(error, PU_ERROR, PU_ERROR_UBI_FORMAT,
-                        "Cannot size %u expanding UBI volume(s) with %"
-                        G_GINT64_FORMAT " remaining LEBs of %" G_GINT64_FORMAT
-                        " bytes each", num_expanding, remaining_lebs, leb_size);
-            return FALSE;
+    for (const GList *v = volumes; v != NULL; v = v->next) {
+        const PuUbiVolume *volume = v->data;
+        gint64 volume_lebs;
+
+        if (volume->expand) {
+            if (expanding_lebs == 0) {
+                g_set_error(error, PU_ERROR, PU_ERROR_UBI_FORMAT,
+                            "Not enough space for expanding UBI volume '%s': "
+                            "%u LEBs needed (at least one per expanding volume), "
+                            "but only %" G_GINT64_FORMAT " LEBs are available "
+                            "after reserving fixed volumes",
+                            volume->name, num_expanding, remaining_lebs);
+                return FALSE;
+            }
+            if (expanding_lebs > G_MAXINT64 / leb_size) {
+                g_set_error(error, PU_ERROR, PU_ERROR_UBI_FORMAT,
+                            "Size of expanding UBI volume '%s' (%"
+                            G_GINT64_FORMAT " LEBs of %" G_GINT64_FORMAT
+                            " bytes each) exceeds the supported byte range",
+                            volume->name, expanding_lebs, leb_size);
+                return FALSE;
+            }
+            volume_lebs = expanding_lebs;
+        } else {
+            volume_lebs = pu_ubi_bytes_to_lebs(volume->size, leb_size);
         }
 
+        if (!pu_ubi_validate_volume_inputs(volume, volume_lebs, leb_size, error))
+            return FALSE;
+    }
+
+    if (num_expanding > 0) {
         *expanding_size = expanding_lebs * leb_size;
         g_debug("%u expanding UBI volume(s), each of size %" G_GINT64_FORMAT
                 " LEBs", num_expanding, expanding_lebs);
@@ -680,8 +742,9 @@ pu_ubi_create_volumes(const gchar *ubi_node,
                              &available_lebs, error))
         return FALSE;
 
-    if (!pu_ubi_calculate_expanding_size(volumes, leb_size, available_lebs,
-                                         &expanding_size, error)) {
+    /* Validate the whole device's volume layout before the first ubimkvol. */
+    if (!pu_ubi_plan_volumes(volumes, leb_size, available_lebs, &expanding_size,
+                             error)) {
         g_prefix_error(error, "Failed sizing volumes on UBI device '%s': ", ubi_node);
         return FALSE;
     }
@@ -798,6 +861,14 @@ pu_ubi_write_volume_data(PuUbiVolume *volume,
         if (!path) {
             g_prefix_error(error, "Failed parsing input filename for UBI volume "
                            "'%s': ", volume->name);
+            return FALSE;
+        }
+
+        if (!skip_checksums && (guint64) input->_size > G_MAXSIZE) {
+            g_set_error(error, PU_ERROR, PU_ERROR_UBI_VERIFY,
+                        "Raw input '%s' for volume '%s' is too large for "
+                        "read-back verification",
+                        input->filename, volume->name);
             return FALSE;
         }
 

@@ -309,7 +309,7 @@ mtd_ubi_allocate_single_expander(void)
     GList first = { .data = &expanding, .next = &last };
     gint64 size = 0;
 
-    g_assert_true(pu_ubi_calculate_expanding_size(&first, 1024, 10, &size, &error));
+    g_assert_true(pu_ubi_plan_volumes(&first, 1024, 10, &size, &error));
     g_assert_no_error(error);
     g_assert_cmpint(size, ==, 8 * 1024);
 }
@@ -327,7 +327,7 @@ mtd_ubi_allocate_multiple_expanders(void)
     gint64 size = 0;
 
     /* Two LEBs for the fixed volume, four per expander, one left unused. */
-    g_assert_true(pu_ubi_calculate_expanding_size(&first, 1024, 11, &size, &error));
+    g_assert_true(pu_ubi_plan_volumes(&first, 1024, 11, &size, &error));
     g_assert_no_error(error);
     g_assert_cmpint(size, ==, 4 * 1024);
 }
@@ -342,12 +342,135 @@ mtd_ubi_allocate_insufficient_capacity(void)
     GList first = { .data = &expanding, .next = &last };
     gint64 size = 0;
 
-    g_assert_false(pu_ubi_calculate_expanding_size(&first, 1024, 2, &size, &error));
+    g_assert_false(pu_ubi_plan_volumes(&first, 1024, 2, &size, &error));
     g_assert_error(error, PU_ERROR, PU_ERROR_UBI_FORMAT);
+    g_assert_true(g_pattern_match_simple("*'rootfs'*1 LEBs needed*0 LEBs are available*",
+                                         error->message));
     g_clear_error(&error);
 
-    g_assert_false(pu_ubi_calculate_expanding_size(&last, 1024, 1, &size, &error));
+    g_assert_false(pu_ubi_plan_volumes(&last, 1024, 1, &size, &error));
     g_assert_error(error, PU_ERROR, PU_ERROR_UBI_FORMAT);
+    g_assert_true(g_pattern_match_simple("*'kernel'*1025 bytes require 2 LEBs*"
+                                         "1 LEBs are available*", error->message));
+}
+
+static void
+mtd_ubi_allocate_multiple_fixed(void)
+{
+    g_autoptr(GError) error = NULL;
+    PuUbiVolume first_fixed = { .name = "kernel", .size = 1025 };
+    PuUbiVolume second_fixed = { .name = "boot", .size = 2049 };
+    PuUbiVolume expanding = { .name = "rootfs", .expand = TRUE };
+    GList last = { .data = &expanding };
+    GList middle = { .data = &second_fixed };
+    GList first = { .data = &first_fixed, .next = &middle };
+    gint64 size = -1;
+
+    /* The fixed volumes need exactly five LEBs, after rounding separately. */
+    g_assert_true(pu_ubi_plan_volumes(&first, 1024, 5, &size, &error));
+    g_assert_no_error(error);
+    g_assert_cmpint(size, ==, 0);
+
+    middle.next = &last;
+    g_assert_true(pu_ubi_plan_volumes(&first, 1024, 6, &size, &error));
+    g_assert_no_error(error);
+    g_assert_cmpint(size, ==, 1024);
+}
+
+static void
+mtd_ubi_allocate_too_few_lebs(void)
+{
+    g_autoptr(GError) error = NULL;
+    PuUbiVolume rootfs = { .name = "rootfs", .expand = TRUE };
+    PuUbiVolume data = { .name = "data", .expand = TRUE };
+    GList last = { .data = &data };
+    GList first = { .data = &rootfs, .next = &last };
+    gint64 size = -1;
+
+    g_assert_false(pu_ubi_plan_volumes(&first, 1024, 1, &size, &error));
+    g_assert_error(error, PU_ERROR, PU_ERROR_UBI_FORMAT);
+    g_assert_true(g_pattern_match_simple("*'rootfs'*2 LEBs needed*1 LEBs are available*",
+                                         error->message));
+    g_assert_cmpint(size, ==, 0);
+}
+
+static void
+mtd_ubi_allocate_overflow(void)
+{
+    g_autoptr(GError) error = NULL;
+    PuUbiVolumeInput image = { .filename = "root.ubifs", ._size = G_MAXINT64 };
+    GList inputs = { .data = &image };
+    PuUbiVolume volume = {
+        .name = "rootfs", .size = G_MAXINT64, .filesystem = "ubifs", .input = &inputs,
+    };
+    GList volumes = { .data = &volume };
+    gint64 size = -1;
+
+    /* A fixed reservation may round past G_MAXINT64 in bytes. Work in LEBs. */
+    g_assert_true(pu_ubi_plan_volumes(&volumes, 2, G_MAXINT64 / 2 + 1, &size, &error));
+    g_assert_no_error(error);
+    g_assert_cmpint(size, ==, 0);
+
+    volume.expand = TRUE;
+    volume.input = NULL;
+    g_assert_true(pu_ubi_plan_volumes(&volumes, 1, G_MAXINT64, &size, &error));
+    g_assert_no_error(error);
+    g_assert_cmpint(size, ==, G_MAXINT64);
+    g_assert_false(pu_ubi_plan_volumes(&volumes, 2, G_MAXINT64 / 2 + 1, &size, &error));
+    g_assert_error(error, PU_ERROR, PU_ERROR_UBI_FORMAT);
+    g_assert_true(g_pattern_match_simple("*'rootfs'*exceeds the supported byte range*",
+                                         error->message));
+    g_assert_cmpint(size, ==, 0);
+}
+
+static void
+mtd_ubi_allocate_check_input(gconstpointer user_data)
+{
+    gboolean ubifs = GPOINTER_TO_INT(user_data);
+    g_autoptr(GError) error = NULL;
+    PuUbiVolumeInput input = {
+        .filename = ubifs ? "root.ubifs" : "payload.bin", ._size = 2048,
+    };
+    GList inputs = { .data = &input };
+    PuUbiVolume volume = {
+        .name = "data", .expand = TRUE, .filesystem = ubifs ? "ubifs" : NULL,
+        .input = &inputs,
+    };
+    PuUbiVolume fixed = { .name = "boot", .size = 1025 };
+    GList last = { .data = &volume };
+    GList first = { .data = &fixed, .next = &last };
+    gint64 size = -1;
+
+    g_assert_true(pu_ubi_plan_volumes(&first, 1024, 4, &size, &error));
+    g_assert_no_error(error);
+    g_assert_cmpint(size, ==, 2048);
+
+    input._size++;
+    g_assert_false(pu_ubi_plan_volumes(&first, 1024, 4, &size, &error));
+    g_assert_error(error, PU_ERROR, PU_ERROR_UBI_FORMAT);
+    g_assert_true(g_str_has_prefix(error->message,
+                                  ubifs ? "UBIFS image" : "Raw input"));
+    g_assert_nonnull(g_strstr_len(error->message, -1, input.filename));
+    g_assert_true(g_pattern_match_simple("*requires 2049 bytes*'data'*2048 bytes available*",
+                                         error->message));
+    g_assert_cmpint(size, ==, 0);
+
+    /* The allocator also checks fixed volumes against their rounded capacity. */
+    g_clear_error(&error);
+    volume.expand = FALSE;
+    volume.size = 2048;
+    g_assert_false(pu_ubi_plan_volumes(&first, 1024, 4, &size, &error));
+    g_assert_error(error, PU_ERROR, PU_ERROR_UBI_FORMAT);
+    g_assert_true(g_pattern_match_simple("*requires 2049 bytes*'data'*2048 bytes available*",
+                                         error->message));
+
+    if (ubifs) {
+        /* Inputs using the mounted filesystem are not direct writes. */
+        g_clear_error(&error);
+        input.filename = "root.tar";
+        g_assert_true(pu_ubi_plan_volumes(&first, 1024, 4, &size, &error));
+        g_assert_no_error(error);
+    }
 }
 
 int
@@ -369,6 +492,13 @@ main(int argc,
     g_test_add_func("/mtd/ubi/allocate/multiple-expanders", mtd_ubi_allocate_multiple_expanders);
     g_test_add_func("/mtd/ubi/allocate/insufficient-capacity",
                     mtd_ubi_allocate_insufficient_capacity);
+    g_test_add_func("/mtd/ubi/allocate/multiple-fixed", mtd_ubi_allocate_multiple_fixed);
+    g_test_add_func("/mtd/ubi/allocate/too-few-lebs", mtd_ubi_allocate_too_few_lebs);
+    g_test_add_func("/mtd/ubi/allocate/overflow", mtd_ubi_allocate_overflow);
+    g_test_add_data_func("/mtd/ubi/allocate/raw-input", GINT_TO_POINTER(FALSE),
+                         mtd_ubi_allocate_check_input);
+    g_test_add_data_func("/mtd/ubi/allocate/ubifs-image", GINT_TO_POINTER(TRUE),
+                         mtd_ubi_allocate_check_input);
     g_test_add_func("/mtd/ubi/unknown-type", mtd_ubi_unknown_type);
     g_test_add_func("/mtd/ubi/unknown-filesystem", mtd_ubi_unknown_filesystem);
     g_test_add_func("/mtd/ubi/input-too-big", mtd_ubi_input_too_big);

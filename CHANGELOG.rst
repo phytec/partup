@@ -43,6 +43,10 @@
 -  Use a unique mount directory for each UBIFS volume and reuse the mount
    across inputs. Unmount and remove the temporary directory after an input
    fails, without hiding the original error if cleanup also fails.
+-  Before creating any volumes on an attached UBI device, check that raw
+   inputs and prebuilt UBIFS images fit their assigned volumes. Insufficient
+   space errors identify the affected volume and show how much space is
+   needed and available.
 
 .. rubric:: Contributors
 
