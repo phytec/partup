@@ -50,19 +50,20 @@ priority.
 
 **Tasks:**
 
-- [ ] Reject partitions combining `erase: false` with `ubi`.
-- [ ] Reject multiple inputs for volumes without a filesystem.
-- [ ] Reject duplicate volume names within the same UBI device.
-- [ ] Reject empty volume names.
-- [ ] Validate the maximum volume name length against the Linux UBI limit of
+- [x] Reject partitions combining `erase: false` with `ubi`.
+- [x] Reject multiple inputs for volumes without a filesystem.
+- [x] Reject duplicate volume names within the same UBI device.
+- [x] Reject empty volume names.
+- [x] Validate the maximum volume name length against the Linux UBI limit of
       127 bytes.
-- [ ] Reject invalid or non-positive fixed volume sizes.
-- [ ] Define consistent semantics for combining `size` and `expand`.
-- [ ] Reject prebuilt UBIFS images appearing after other volume inputs.
-- [ ] Add negative and positive configuration tests for each validation rule.
-- [ ] Ensure invalid configurations fail before any destructive operation.
+- [x] Reject invalid or non-positive fixed volume sizes.
+- [x] Define consistent semantics for combining `size` and `expand`.
+- [x] Reject prebuilt UBIFS images appearing after other volume inputs.
+- [x] Add negative and positive configuration tests for each validation rule.
+- [x] Ensure layouts that violate these rules fail before device initialization.
+      Device-dependent capacity checks are covered in section 4.
 
-**Proposed configuration decisions:**
+**Configuration decisions:**
 
 | Configuration | Behavior |
 |---|---|
