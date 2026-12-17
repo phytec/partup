@@ -121,31 +121,35 @@ images were built but not run; real UBIFS integration remains in section 9.
 - `src/pu-ubi.c`
 - `src/pu-ubi.h`
 - `tests/mtd.c`
+- `CHANGELOG.rst`
 
 **Tasks:**
 
-- [ ] Preserve the existing LEB-based allocation algorithm.
-- [ ] Preserve fixed-volume reservation before calculating expanding volume
+- [x] Preserve the existing LEB-based allocation algorithm.
+- [x] Preserve fixed-volume reservation before calculating expanding volume
       sizes.
-- [ ] Validate raw input sizes against the final calculated volume capacity.
-- [ ] Validate prebuilt UBIFS image sizes against the final calculated volume
+- [x] Validate raw input sizes against the final calculated volume capacity.
+- [x] Validate prebuilt UBIFS image sizes against the final calculated volume
       capacity.
-- [ ] Perform capacity validation before creating any volumes.
-- [ ] Improve insufficient-capacity error messages to include volume names,
+- [x] Perform capacity validation before creating any volumes.
+- [x] Improve insufficient-capacity error messages to include volume names,
       required sizes and available capacity.
-- [ ] Extend allocation tests to cover boundary conditions and arithmetic
+- [x] Extend allocation tests to cover boundary conditions and arithmetic
       overflow.
 
 **Additional test cases:**
 
-- [ ] Exactly sufficient capacity.
-- [ ] No remaining capacity for expanding volumes.
-- [ ] Fewer remaining LEBs than expanding volumes.
-- [ ] Multiple fixed volumes requiring rounding.
-- [ ] Expanding volumes before and after fixed volumes.
-- [ ] Uneven division of remaining LEBs.
-- [ ] Oversized raw input on an expanding volume.
-- [ ] Oversized prebuilt UBIFS image.
+- [x] Exactly sufficient capacity.
+- [x] No remaining capacity for expanding volumes.
+- [x] Fewer remaining LEBs than expanding volumes.
+- [x] Multiple fixed volumes requiring rounding.
+- [x] Expanding volumes before and after fixed volumes.
+- [x] Uneven division of remaining LEBs.
+- [x] Oversized raw input on an expanding volume.
+- [x] Oversized prebuilt UBIFS image.
+
+**Validation:** The unprivileged tests exercise the same allocation and input
+checks that run before the first volume is created on each UBI device.
 
 **Risk:** Actual usable UBI capacity is only known after formatting and
 attachment. Device-dependent validation cannot always occur before the original
