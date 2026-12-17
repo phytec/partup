@@ -235,23 +235,33 @@ filenames.
 - `src/pu-mtd.c`
 - `src/pu-ubi.c`
 - `src/pu-ubi.h`
+- `src/pu-flash.c`
+- `src/pu-checksum.c`, `src/pu-checksum.h`
+- `tests/mtd.c`, `tests/config/ubi-partial-parse.yaml`
+- `tests/checksum.c`
+- `CHANGELOG.rst`
 
 **Tasks:**
 
-- [ ] Introduce `pu_mtd_input_free()`.
-- [ ] Introduce `pu_mtd_partition_free()`.
-- [ ] Use `G_DEFINE_AUTOPTR_CLEANUP_FUNC()` for partially constructed objects.
-- [ ] Free partially parsed volume lists on failure.
-- [ ] Release the `PuMtd` object when its constructor fails.
-- [ ] Replace manual list cleanup loops with `g_list_free_full()` where
+- [x] Introduce `pu_mtd_input_free()`.
+- [x] Introduce `pu_mtd_partition_free()`.
+- [x] Use `G_DEFINE_AUTOPTR_CLEANUP_FUNC()` for partially constructed objects.
+- [x] Free partially parsed volume lists on failure.
+- [x] Release the `PuMtd` object when its constructor fails.
+- [x] Replace manual list cleanup loops with `g_list_free_full()` where
       appropriate.
-- [ ] Review ownership of dynamically allocated filenames and paths.
-- [ ] Remove unnecessary allocations.
-- [ ] Reduce duplicated checksum verification logic where practical.
-- [ ] Keep the current separation between MTD and UBI modules.
+- [x] Review ownership of dynamically allocated filenames and paths.
+- [x] Remove unnecessary allocations.
+- [x] Reduce duplicated checksum verification logic where practical.
+- [x] Keep the current separation between MTD and UBI modules.
 
 **Scope restriction:** Avoid a major module restructuring or unrelated
 refactoring. Introduce shared helpers only where they provide a clear benefit.
+
+**Validation:** Unprivileged tests cover partial layout parsing and the shared
+checksum helpers. A Valgrind run of the partial-parse test found no definite
+leaks from the MTD or UBI code; existing leaks in the YAML configuration
+parser remain outside this section.
 
 ## 8. Update documentation and release notes — P2
 
