@@ -10,6 +10,19 @@
 
 #define PU_MOUNT_PREFIX "/run/partup"
 
+typedef struct _PuMountSession PuMountSession;
+
+PuMountSession * pu_mount_session_open(const gchar *source,
+                                       const gchar *type,
+                                       const gchar *options,
+                                       GError **error);
+/* The mount point is owned by the session and valid until close. */
+const gchar * pu_mount_session_get_path(const PuMountSession *session);
+/* Consumes session (NULL is allowed). Reports cleanup success independently
+ * of any existing *error, which is preserved. */
+gboolean pu_mount_session_close(PuMountSession *session,
+                                 GError **error);
+
 gchar * pu_create_mount_point(const gchar *name,
                               GError **error);
 gboolean pu_mount(const gchar *source,

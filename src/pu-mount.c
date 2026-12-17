@@ -16,6 +16,11 @@
 #include "pu-utils.h"
 #include "pu-mount.h"
 
+struct _PuMountSession {
+    gchar *path;
+    gboolean mounted;
+};
+
 gchar *
 pu_create_mount_point(const gchar *name,
                       GError **error)
@@ -84,12 +89,13 @@ pu_find_mounted(const gchar *device)
     return g_steal_pointer(&mounted);
 }
 
-gboolean
-pu_mount(const gchar *source,
-         const gchar *mount_point,
-         const gchar *type,
-         const gchar *options,
-         GError **error)
+static gboolean
+pu_mount_full(const gchar *source,
+              const gchar *mount_point,
+              const gchar *type,
+              const gchar *options,
+              gboolean *mounted,
+              GError **error)
 {
     gint ret;
     gint status;
@@ -118,6 +124,9 @@ pu_mount(const gchar *source,
 
     ret = mnt_context_mount(ctx);
     status = mnt_context_get_status(ctx);
+    /* The mount itself may succeed even if a later libmount step fails. */
+    if (mounted)
+        *mounted = status == 1;
     if (ret || status != 1) {
         g_set_error(error, PU_ERROR, PU_ERROR_MOUNT,
                     "Failed mounting '%s' to '%s': ret %d, status %d",
@@ -128,6 +137,16 @@ pu_mount(const gchar *source,
 
     mnt_free_context(ctx);
     return TRUE;
+}
+
+gboolean
+pu_mount(const gchar *source,
+         const gchar *mount_point,
+         const gchar *type,
+         const gchar *options,
+         GError **error)
+{
+    return pu_mount_full(source, mount_point, type, options, NULL, error);
 }
 
 gboolean
@@ -162,6 +181,82 @@ pu_umount(const gchar *mount_point,
     }
 
     mnt_free_context(ctx);
+    return TRUE;
+}
+
+PuMountSession *
+pu_mount_session_open(const gchar *source,
+                      const gchar *type,
+                      const gchar *options,
+                      GError **error)
+{
+    g_autofree gchar *path = g_strdup(PU_MOUNT_PREFIX "/mount-XXXXXX");
+    PuMountSession *session;
+
+    g_return_val_if_fail(g_strcmp0(source, "") > 0, NULL);
+    g_return_val_if_fail(error == NULL || *error == NULL, NULL);
+
+    if (g_mkdir_with_parents(PU_MOUNT_PREFIX, 0755) < 0) {
+        g_set_error(error, PU_ERROR, PU_ERROR_MOUNT,
+                    "Failed creating mount prefix '%s': %s",
+                    PU_MOUNT_PREFIX, g_strerror(errno));
+        return NULL;
+    }
+
+    if (!g_mkdtemp(path)) {
+        g_set_error(error, PU_ERROR, PU_ERROR_MOUNT,
+                    "Failed creating temporary mount point under '%s': %s",
+                    PU_MOUNT_PREFIX, g_strerror(errno));
+        return NULL;
+    }
+
+    session = g_new0(PuMountSession, 1);
+    session->path = g_steal_pointer(&path);
+    if (!pu_mount_full(source, session->path, type, options, &session->mounted,
+                       error)) {
+        pu_mount_session_close(session, error);
+        return NULL;
+    }
+
+    return session;
+}
+
+const gchar *
+pu_mount_session_get_path(const PuMountSession *session)
+{
+    g_return_val_if_fail(session != NULL, NULL);
+
+    return session->path;
+}
+
+gboolean
+pu_mount_session_close(PuMountSession *session,
+                       GError **error)
+{
+    g_autoptr(GError) cleanup_error = NULL;
+
+    if (!session)
+        return TRUE;
+
+    if (!session->mounted || pu_umount(session->path, &cleanup_error)) {
+        if (g_rmdir(session->path) < 0) {
+            g_set_error(&cleanup_error, PU_ERROR, PU_ERROR_MOUNT,
+                        "Failed removing temporary mount point '%s': %s",
+                        session->path, g_strerror(errno));
+        }
+    }
+
+    g_free(session->path);
+    g_free(session);
+
+    if (cleanup_error) {
+        if (error && !*error)
+            g_propagate_error(error, g_steal_pointer(&cleanup_error));
+        else
+            g_warning("%s", cleanup_error->message);
+        return FALSE;
+    }
+
     return TRUE;
 }
 
