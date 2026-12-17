@@ -12,24 +12,65 @@
 #include "pu-error.h"
 
 static void
+test_spawn_argv(void)
+{
+    g_autoptr(GError) error = NULL;
+    g_autofree gchar *tmp = g_dir_make_tmp("partup-XXXXXX", &error);
+    g_autofree gchar *path = NULL;
+
+    g_assert_no_error(error);
+    path = g_build_filename(tmp, "file 'with' \"quotes\" $;*.bin", NULL);
+    const gchar *argv[] = { "test", "-f", path, NULL };
+
+    g_assert_false(pu_spawn_argv_sync(argv, &error));
+    g_assert_error(error, G_SPAWN_EXIT_ERROR, 1);
+    g_assert_true(g_str_has_prefix(error->message, "Command 'test' failed:"));
+    g_clear_error(&error);
+
+    g_assert_true(g_file_set_contents(path, "data", -1, &error));
+    g_assert_no_error(error);
+    g_assert_true(pu_spawn_argv_sync(argv, &error));
+    g_assert_no_error(error);
+
+    g_assert_cmpint(g_remove(path), ==, 0);
+    g_assert_cmpint(g_rmdir(tmp), ==, 0);
+}
+
+static void
 test_archive_extract(void)
 {
     g_autoptr(GError) error = NULL;
+    g_autofree gchar *tmp = g_dir_make_tmp("partup-XXXXXX", &error);
+    const gchar *archive_name = "archive: 'with' \"quotes\" $;*.tar";
+    g_autofree gchar *cwd = g_get_current_dir();
+    g_autofree gchar *archive = NULL;
     g_autofree gchar *dest = NULL;
     g_autofree gchar *out_file = NULL;
-    const gchar *source = "data/lorem.tar";
+    g_autoptr(GFile) source = g_file_new_for_path("data/lorem.tar");
+    g_autoptr(GFile) copy = NULL;
 
-    dest = g_dir_make_tmp("partup-XXXXXX", &error);
+    g_assert_no_error(error);
+    archive = g_build_filename(tmp, archive_name, NULL);
+    dest = g_build_filename(tmp, "output 'dir' $;", NULL);
+    g_assert_cmpint(g_mkdir(dest, 0700), ==, 0);
+    copy = g_file_new_for_path(archive);
+    g_assert_true(g_file_copy(source, copy, G_FILE_COPY_NONE, NULL, NULL, NULL,
+                              &error));
     g_assert_no_error(error);
 
     out_file = g_build_filename(dest, "lorem.txt", NULL);
 
-    g_assert_true(pu_archive_extract(source, dest, &error));
+    g_assert_cmpint(g_chdir(tmp), ==, 0);
+    gboolean extracted = pu_archive_extract(archive_name, dest, &error);
+    g_assert_cmpint(g_chdir(cwd), ==, 0);
     g_assert_no_error(error);
+    g_assert_true(extracted);
     g_assert_true(g_file_test(out_file, G_FILE_TEST_IS_REGULAR));
 
     g_assert_cmpint(g_remove(out_file), ==, 0);
     g_assert_cmpint(g_rmdir(dest), ==, 0);
+    g_assert_cmpint(g_remove(archive), ==, 0);
+    g_assert_cmpint(g_rmdir(tmp), ==, 0);
 }
 
 static void
@@ -258,6 +299,7 @@ main(int argc,
 #endif
 
     g_test_add_func("/utils/classify_input", test_classify_input);
+    g_test_add_func("/utils/spawn_argv", test_spawn_argv);
     g_test_add_func("/utils/archive_extract", test_archive_extract);
     g_test_add("/utils/make_filesystem", EmptyFileFixture, "file", empty_file_set_up,
                test_make_filesystem, empty_file_tear_down);

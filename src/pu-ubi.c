@@ -461,7 +461,8 @@ pu_ubi_detach(guint mtd_devnum,
               GError **error)
 {
     g_autofree gchar *ubi_node = NULL;
-    g_autofree gchar *cmd = NULL;
+    g_autofree gchar *mtd_num = g_strdup_printf("%u", mtd_devnum);
+    const gchar *argv[] = { "ubidetach", "-m", mtd_num, "--", "/dev/ubi_ctrl", NULL };
 
     g_return_val_if_fail(error == NULL || *error == NULL, FALSE);
 
@@ -475,8 +476,7 @@ pu_ubi_detach(guint mtd_devnum,
 
     g_debug("Detaching UBI device '%s' from MTD %u", ubi_node, mtd_devnum);
 
-    cmd = g_strdup_printf("ubidetach /dev/ubi_ctrl -m %u", mtd_devnum);
-    if (!pu_spawn_command_line_sync(cmd, error)) {
+    if (!pu_spawn_argv_sync(argv, error)) {
         g_prefix_error(error, "Failed detaching UBI device from MTD %u: ",
                        mtd_devnum);
         return FALSE;
@@ -489,15 +489,14 @@ gboolean
 pu_ubi_format(const gchar *mtd_path,
               GError **error)
 {
-    g_autofree gchar *cmd = NULL;
+    const gchar *argv[] = { "ubiformat", "-y", "-q", "--", mtd_path, NULL };
 
     g_return_val_if_fail(mtd_path != NULL, FALSE);
     g_return_val_if_fail(error == NULL || *error == NULL, FALSE);
 
     g_debug("Formatting MTD '%s' with UBI", mtd_path);
 
-    cmd = g_strdup_printf("ubiformat %s -y -q", mtd_path);
-    if (!pu_spawn_command_line_sync(cmd, error)) {
+    if (!pu_spawn_argv_sync(argv, error)) {
         g_prefix_error(error, "Failed formatting MTD '%s' with UBI: ",
                        mtd_path);
         return FALSE;
@@ -511,7 +510,8 @@ pu_ubi_attach(guint mtd_devnum,
               gchar **ubi_node,
               GError **error)
 {
-    g_autofree gchar *cmd = NULL;
+    g_autofree gchar *mtd_num = g_strdup_printf("%u", mtd_devnum);
+    const gchar *argv[] = { "ubiattach", "-m", mtd_num, "--", "/dev/ubi_ctrl", NULL };
 
     g_return_val_if_fail(ubi_node != NULL, FALSE);
     g_return_val_if_fail(*ubi_node == NULL, FALSE);
@@ -519,8 +519,7 @@ pu_ubi_attach(guint mtd_devnum,
 
     g_debug("Attaching MTD %u to UBI", mtd_devnum);
 
-    cmd = g_strdup_printf("ubiattach /dev/ubi_ctrl -m %u", mtd_devnum);
-    if (!pu_spawn_command_line_sync(cmd, error)) {
+    if (!pu_spawn_argv_sync(argv, error)) {
         g_prefix_error(error, "Failed attaching MTD %u to UBI: ", mtd_devnum);
         return FALSE;
     }
@@ -745,24 +744,19 @@ pu_ubi_create_volumes(const gchar *ubi_node,
 
     for (GList *v = volumes; v != NULL; v = v->next) {
         const PuUbiVolume *volume = v->data;
-        g_autofree gchar *cmd = NULL;
-        g_autofree gchar *name = NULL;
-        gint64 size = volume->expand ? expanding_size : volume->size;
-
         /* Use explicit sizes so creation order (and thus volume IDs) stays
          * independent of which volumes expand. */
-        name = g_shell_quote(volume->name);
-
-        if (volume->type == PU_UBI_VOLUME_TYPE_STATIC)
-            cmd = g_strdup_printf("ubimkvol %s -N %s -t static -s %" G_GINT64_FORMAT,
-                                  ubi_node, name, size);
-        else
-            cmd = g_strdup_printf("ubimkvol %s -N %s -s %" G_GINT64_FORMAT,
-                                  ubi_node, name, size);
+        gint64 size = volume->expand ? expanding_size : volume->size;
+        g_autofree gchar *size_arg = g_strdup_printf("%" G_GINT64_FORMAT, size);
+        const gchar *type = volume->type == PU_UBI_VOLUME_TYPE_STATIC ? "static" : "dynamic";
+        const gchar *argv[] = {
+            "ubimkvol", "-N", volume->name, "-t", type, "-s", size_arg,
+            "--", ubi_node, NULL,
+        };
 
         g_debug("Creating UBI volume '%s'", volume->name);
 
-        if (!pu_spawn_command_line_sync(cmd, error)) {
+        if (!pu_spawn_argv_sync(argv, error)) {
             g_prefix_error(error, "Failed creating UBI volume '%s': ",
                            volume->name);
             return FALSE;
@@ -777,16 +771,28 @@ pu_ubi_mkfs_ubifs(const gchar *volume_node,
                   const gchar *extra_args,
                   GError **error)
 {
-    g_autofree gchar *cmd = NULL;
+    g_auto(GStrv) extra_argv = NULL;
+    g_autoptr(GPtrArray) argv = g_ptr_array_new();
 
     g_debug("Making filesystem ubifs on UBI volume '%s'", volume_node);
 
-    if (extra_args)
-        cmd = g_strdup_printf("mkfs.ubifs %s %s", extra_args, volume_node);
-    else
-        cmd = g_strdup_printf("mkfs.ubifs %s", volume_node);
+    while (extra_args && g_ascii_isspace(*extra_args))
+        extra_args++;
+    if (extra_args && *extra_args &&
+        !g_shell_parse_argv(extra_args, NULL, &extra_argv, error)) {
+        g_prefix_error(error, "Invalid mkfs-extra-args for UBI volume '%s': ",
+                       volume_node);
+        return FALSE;
+    }
 
-    if (!pu_spawn_command_line_sync(cmd, error)) {
+    g_ptr_array_add(argv, "mkfs.ubifs");
+    for (gchar **arg = extra_argv; arg && *arg; arg++)
+        g_ptr_array_add(argv, *arg);
+    g_ptr_array_add(argv, "--");
+    g_ptr_array_add(argv, (gpointer) volume_node);
+    g_ptr_array_add(argv, NULL);
+
+    if (!pu_spawn_argv_sync((const gchar * const *) argv->pdata, error)) {
         g_prefix_error(error, "Failed creating filesystem on UBI volume '%s': ",
                        volume_node);
         return FALSE;
@@ -800,12 +806,11 @@ pu_ubi_update_volume(const gchar *volume_node,
                      const gchar *path,
                      GError **error)
 {
-    g_autofree gchar *cmd = NULL;
+    const gchar *argv[] = { "ubiupdatevol", "--", volume_node, path, NULL };
 
     g_debug("Writing file '%s' to UBI volume '%s'", path, volume_node);
 
-    cmd = g_strdup_printf("ubiupdatevol %s %s", volume_node, path);
-    if (!pu_spawn_command_line_sync(cmd, error)) {
+    if (!pu_spawn_argv_sync(argv, error)) {
         g_prefix_error(error, "Failed writing '%s' to UBI volume '%s': ",
                        path, volume_node);
         return FALSE;

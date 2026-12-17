@@ -51,6 +51,8 @@
    names such as ``rootfs.tar.gz.backup`` no longer trigger extraction.
 -  Skip ``mkfs.ubifs`` when writing a prebuilt UBIFS image, while still
    mounting the image writable afterward so UBIFS can resize it.
+-  Preserve spaces, quotes, and other special characters in filenames passed
+   to UBI and archive extraction commands.
 
 .. rubric:: Contributors
 

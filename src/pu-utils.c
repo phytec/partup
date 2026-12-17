@@ -21,39 +21,50 @@
 #define UDEVADM_SETTLE_TIMEOUT 10
 
 gboolean
-pu_spawn_command_line_sync(const gchar *command_line,
-                           GError **error)
+pu_spawn_argv_sync(const gchar * const *argv,
+                   GError **error)
 {
-    GSpawnFlags spawn_flags;
-    gchar **argv = NULL;
-    gint wait_status;
+    GSpawnFlags spawn_flags = G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL;
     g_autofree gchar *errmsg = NULL;
+    gint wait_status;
 
-    g_return_val_if_fail(command_line != NULL, FALSE);
+    g_return_val_if_fail(argv != NULL && argv[0] != NULL, FALSE);
+    g_return_val_if_fail(error == NULL || *error == NULL, FALSE);
 
-    g_debug("Running command: %s", command_line);
+    g_debug("Running command: %s", argv[0]);
 
-    if (!g_shell_parse_argv(command_line, NULL, &argv, error))
-        return FALSE;
-
-    spawn_flags = G_SPAWN_SEARCH_PATH |
-                  G_SPAWN_STDOUT_TO_DEV_NULL;
-    if (!g_spawn_sync(NULL, argv, NULL, spawn_flags, NULL, NULL, NULL, &errmsg,
-                      &wait_status, error)) {
-        g_prefix_error(error, "Failed spawning process: ");
-        g_strfreev(argv);
+    /* g_spawn_sync() does not modify argv despite its non-const API. */
+    if (!g_spawn_sync(NULL, (gchar **) argv, NULL, spawn_flags, NULL, NULL,
+                      NULL, &errmsg, &wait_status, error)) {
+        g_prefix_error(error, "Failed spawning '%s': ", argv[0]);
         return FALSE;
     }
 
     if (!g_spawn_check_wait_status(wait_status, error)) {
-        g_prefix_error(error, "Command '%s' failed with error message: '%s': ",
-                       command_line, errmsg);
-        g_strfreev(argv);
+        if (errmsg && *g_strchomp(errmsg))
+            g_prefix_error(error, "Command '%s' failed: %s: ", argv[0], errmsg);
+        else
+            g_prefix_error(error, "Command '%s' failed: ", argv[0]);
         return FALSE;
     }
 
-    g_strfreev(argv);
     return TRUE;
+}
+
+gboolean
+pu_spawn_command_line_sync(const gchar *command_line,
+                           GError **error)
+{
+    g_auto(GStrv) argv = NULL;
+
+    g_return_val_if_fail(command_line != NULL, FALSE);
+    g_return_val_if_fail(error == NULL || *error == NULL, FALSE);
+
+    g_debug("Parsing command line: %s", command_line);
+    if (!g_shell_parse_argv(command_line, NULL, &argv, error))
+        return FALSE;
+
+    return pu_spawn_argv_sync((const gchar * const *) argv, error);
 }
 
 PuInputType
@@ -88,7 +99,8 @@ pu_archive_extract(const gchar *filename,
                    const gchar *dest,
                    GError **error)
 {
-    g_autofree gchar *cmd = NULL;
+    g_autofree gchar *local_archive = NULL;
+    const gchar *argv[] = { "tar", "-xf", filename, "-C", dest, NULL };
 
     g_return_val_if_fail(filename != NULL, FALSE);
     g_return_val_if_fail(dest != NULL, FALSE);
@@ -96,9 +108,13 @@ pu_archive_extract(const gchar *filename,
 
     g_debug("Extracting '%s' to '%s'", filename, dest);
 
-    cmd = g_strdup_printf("tar -xf %s -C %s", filename, dest);
+    /* A relative name containing ':' could look like a remote tar archive. */
+    if (!g_path_is_absolute(filename)) {
+        local_archive = g_strconcat("./", filename, NULL);
+        argv[2] = local_archive;
+    }
 
-    if (!pu_spawn_command_line_sync(cmd, error)) {
+    if (!pu_spawn_argv_sync(argv, error)) {
         g_prefix_error(error, "Failed extracting '%s' to '%s': ", filename, dest);
         return FALSE;
     }
