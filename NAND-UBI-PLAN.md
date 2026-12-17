@@ -19,21 +19,25 @@ priority.
 
 **Tasks:**
 
-- [ ] Replace the incorrect sysfs attribute `mtd_dev` with `mtd_num`.
-- [ ] Replace the incorrect sysfs attribute `leb_size` with `eraseblock_size`.
-- [ ] Verify all remaining sysfs attributes against the Linux UBI ABI.
-- [ ] Distinguish between an unattached UBI device and failed device discovery.
-- [ ] Propagate meaningful errors using `GError`.
-- [ ] Make sysfs discovery and capacity reading independently testable without
+- [x] Replace the incorrect sysfs attribute `mtd_dev` with `mtd_num`.
+- [ ] ~~Replace the incorrect sysfs attribute `leb_size` with
+      `eraseblock_size`.~~ Rejected: `leb_size` is the attribute defined by
+      the Linux UBI sysfs ABI, `eraseblock_size` does not exist. Verified
+      against `Documentation/ABI/stable/sysfs-class-ubi`, `leb_size` kept.
+- [x] Verify all remaining sysfs attributes against the Linux UBI ABI.
+- [x] Distinguish between an unattached UBI device and failed device discovery.
+- [x] Propagate meaningful errors using `GError`.
+- [x] Make sysfs discovery and capacity reading independently testable without
       accessing real devices.
-- [ ] Add regression tests using a temporary, simulated sysfs directory.
+- [x] Add regression tests using a temporary, simulated sysfs directory.
 
 **Acceptance criteria:**
 
-- An attached UBI device is correctly identified by its MTD number.
-- Logical eraseblock size and available capacity are correctly retrieved.
-- Missing, malformed and inaccessible attributes are handled appropriately.
-- All tests run without root privileges.
+- [x] An attached UBI device is correctly identified by its MTD number.
+- [x] Logical eraseblock size and available capacity are correctly retrieved.
+- [x] Missing, malformed and inaccessible attributes are handled
+      appropriately.
+- [x] All tests run without root privileges.
 
 ## 2. Strengthen layout configuration validation — P1
 
@@ -376,7 +380,9 @@ rewrite pushed history, push changes or create release tags.
 
 ## Definition of done
 
-- [ ] Both blocking sysfs defects are resolved.
+- [x] Both blocking sysfs defects are resolved. (Only one existed:
+      `mtd_dev` → `mtd_num`. The assumed `leb_size` defect is incorrect per
+      the UBI sysfs ABI, see section 1.)
 - [ ] Invalid layouts are rejected before destructive operations wherever
       possible.
 - [ ] No configuration silently causes unintended erasure or input overwrites.
