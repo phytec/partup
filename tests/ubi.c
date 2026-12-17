@@ -5,6 +5,7 @@
 
 #include <glib.h>
 #include <glib/gstdio.h>
+#include <gio/gio.h>
 #include "pu-error.h"
 #include "pu-ubi.h"
 
@@ -238,6 +239,190 @@ ubi_get_capacity_negative_avail_eraseblocks(void)
     ubi_get_capacity_failure("ubi_neg_avail", PU_ERROR, PU_ERROR_UBI_FORMAT);
 }
 
+typedef enum {
+    FS_COPY_TWICE,
+    FS_IMAGE_ONLY,
+    FS_IMAGE_AND_COPY,
+    FS_EXTRACT_FAILURE,
+    FS_COPY_FAILURE,
+    FS_VERIFY_FAILURE,
+    FS_VERIFY_AND_CLOSE_FAILURE,
+    FS_CLOSE_FAILURE,
+} FilesystemCase;
+
+typedef struct {
+    gchar *mount_path;
+    const gchar *tmp;
+    guint updates;
+    guint mounts;
+    guint closes;
+    gboolean close_fails;
+} FilesystemFixture;
+
+#define TEST_VOLUME_NODE "test-volume"
+
+/* Only device operations are faked. File handling and verification run
+ * against ordinary files in the fixture's temporary directory. */
+static FilesystemFixture *filesystem_fixture;
+
+static gboolean
+fake_mkfs(const gchar *node,
+          G_GNUC_UNUSED const gchar *extra_args,
+          G_GNUC_UNUSED GError **error)
+{
+    g_assert_cmpstr(node, ==, TEST_VOLUME_NODE);
+    return TRUE;
+}
+
+static gboolean
+fake_update(const gchar *node,
+            const gchar *path,
+            G_GNUC_UNUSED GError **error)
+{
+    g_assert_cmpstr(node, ==, TEST_VOLUME_NODE);
+    g_assert_true(g_file_test(path, G_FILE_TEST_IS_REGULAR));
+    g_assert_cmpuint(filesystem_fixture->mounts, ==, 0);
+    filesystem_fixture->updates++;
+    return TRUE;
+}
+
+static PuMountSession *
+fake_mount_open(const gchar *source,
+                const gchar *type,
+                const gchar *options,
+                GError **error)
+{
+    FilesystemFixture *f = filesystem_fixture;
+
+    g_assert_cmpstr(source, ==, TEST_VOLUME_NODE);
+    g_assert_cmpstr(type, ==, "ubifs");
+    g_assert_null(options);
+    g_assert_cmpuint(f->mounts++, ==, 0);
+    f->mount_path = g_build_filename(f->tmp, "mount-XXXXXX", NULL);
+    g_assert_nonnull(g_mkdtemp(f->mount_path));
+    g_assert_no_error(error ? *error : NULL);
+    return (PuMountSession *) f;
+}
+
+static const gchar *
+fake_mount_path(const PuMountSession *session)
+{
+    g_assert_true((gconstpointer) session == filesystem_fixture);
+    return filesystem_fixture->mount_path;
+}
+
+static gboolean
+fake_mount_close(PuMountSession *session,
+                 GError **error)
+{
+    FilesystemFixture *f = filesystem_fixture;
+
+    g_assert_true((gpointer) session == f);
+    g_assert_cmpuint(f->closes++, ==, 0);
+    g_assert_true(g_file_test(f->mount_path, G_FILE_TEST_IS_DIR));
+    if (f->close_fails) {
+        if (error && !*error)
+            g_set_error_literal(error, PU_ERROR, PU_ERROR_MOUNT, "Unmount failed");
+        return FALSE;
+    }
+
+    remove_tree(f->mount_path);
+    return TRUE;
+}
+
+static void
+ubi_write_filesystem(gconstpointer user_data)
+{
+    static const PuUbiFilesystemOps ops = {
+        .mkfs = fake_mkfs,
+        .update = fake_update,
+        .mount_open = fake_mount_open,
+        .mount_path = fake_mount_path,
+        .mount_close = fake_mount_close,
+    };
+    FilesystemCase test = GPOINTER_TO_INT(user_data);
+    g_autoptr(GError) error = NULL;
+    g_autofree gchar *tmp = g_dir_make_tmp("partup-ubifs-XXXXXX", &error);
+    g_autofree gchar *first = NULL;
+    g_autofree gchar *second = NULL;
+    g_autoptr(GList) inputs = NULL;
+    FilesystemFixture fixture = {
+        .tmp = tmp,
+        .close_fails = test == FS_CLOSE_FAILURE || test == FS_VERIFY_AND_CLOSE_FAILURE,
+    };
+    PuUbiVolume volume = { .name = "../volume", .filesystem = "ubifs" };
+    PuUbiVolumeInput a = { .filename = "first.bin", .md5sum = "", .sha256sum = "" };
+    PuUbiVolumeInput b = { .filename = "second.bin", .md5sum = "", .sha256sum = "" };
+    gboolean has_image = test == FS_IMAGE_ONLY || test == FS_IMAGE_AND_COPY;
+    gboolean success;
+
+    g_assert_no_error(error);
+    if (has_image)
+        a.filename = "first.ubifs";
+    if (test == FS_EXTRACT_FAILURE)
+        b.filename = "invalid.tar";
+    else if (test == FS_COPY_FAILURE)
+        b.filename = a.filename; /* Copying to the same destination again fails. */
+    else if (test == FS_VERIFY_FAILURE || test == FS_VERIFY_AND_CLOSE_FAILURE)
+        b.sha256sum = "intentionally incorrect";
+
+    first = g_build_filename(tmp, a.filename, NULL);
+    second = g_build_filename(tmp, b.filename, NULL);
+    g_assert_true(g_file_set_contents(first, "first", -1, &error));
+    g_assert_no_error(error);
+    if (test != FS_IMAGE_ONLY && test != FS_COPY_FAILURE) {
+        g_assert_true(g_file_set_contents(second, "not an archive", -1, &error));
+        g_assert_no_error(error);
+    }
+
+    inputs = g_list_prepend(NULL, &a);
+    if (test != FS_IMAGE_ONLY)
+        inputs = g_list_append(inputs, &b);
+    volume.input = inputs;
+
+    filesystem_fixture = &fixture;
+    success = pu_ubi_write_volume_filesystem(&volume, TEST_VOLUME_NODE, tmp,
+                                             FALSE, &ops, &error);
+    filesystem_fixture = NULL;
+
+    g_assert_cmpuint(fixture.updates, ==, has_image ? 1 : 0);
+    g_assert_cmpuint(fixture.mounts, ==, 1);
+    g_assert_cmpuint(fixture.closes, ==, 1);
+    g_assert_cmpint(g_file_test(fixture.mount_path, G_FILE_TEST_EXISTS), ==,
+                    fixture.close_fails);
+
+    switch (test) {
+    case FS_COPY_TWICE:
+    case FS_IMAGE_ONLY:
+    case FS_IMAGE_AND_COPY:
+        g_assert_no_error(error);
+        g_assert_true(success);
+        break;
+    case FS_EXTRACT_FAILURE:
+        g_assert_false(success);
+        g_assert_nonnull(error);
+        g_assert_true(g_str_has_prefix(error->message, "Failed extracting file 'invalid.tar'"));
+        break;
+    case FS_COPY_FAILURE:
+        g_assert_false(success);
+        g_assert_error(error, G_IO_ERROR, G_IO_ERROR_EXISTS);
+        g_assert_true(g_str_has_prefix(error->message, "Failed copying file 'first.bin'"));
+        break;
+    case FS_VERIFY_FAILURE:
+    case FS_VERIFY_AND_CLOSE_FAILURE:
+        g_assert_false(success);
+        g_assert_error(error, PU_ERROR, PU_ERROR_CHECKSUM);
+        break;
+    case FS_CLOSE_FAILURE:
+        g_assert_false(success);
+        g_assert_error(error, PU_ERROR, PU_ERROR_MOUNT);
+        break;
+    }
+
+    remove_tree(tmp);
+    g_free(fixture.mount_path);
+}
+
 int
 main(int argc,
      char *argv[])
@@ -260,6 +445,23 @@ main(int argc,
                     ubi_get_capacity_negative_leb_size);
     g_test_add_func("/ubi/get-capacity/negative-avail-eraseblocks",
                     ubi_get_capacity_negative_avail_eraseblocks);
+
+    g_test_add_data_func("/ubi/filesystem/copy-twice", GINT_TO_POINTER(FS_COPY_TWICE),
+                         ubi_write_filesystem);
+    g_test_add_data_func("/ubi/filesystem/image-only", GINT_TO_POINTER(FS_IMAGE_ONLY),
+                         ubi_write_filesystem);
+    g_test_add_data_func("/ubi/filesystem/image-and-copy", GINT_TO_POINTER(FS_IMAGE_AND_COPY),
+                         ubi_write_filesystem);
+    g_test_add_data_func("/ubi/filesystem/extract-failure", GINT_TO_POINTER(FS_EXTRACT_FAILURE),
+                         ubi_write_filesystem);
+    g_test_add_data_func("/ubi/filesystem/copy-failure", GINT_TO_POINTER(FS_COPY_FAILURE),
+                         ubi_write_filesystem);
+    g_test_add_data_func("/ubi/filesystem/verify-failure", GINT_TO_POINTER(FS_VERIFY_FAILURE),
+                         ubi_write_filesystem);
+    g_test_add_data_func("/ubi/filesystem/verify-and-close-failure",
+                         GINT_TO_POINTER(FS_VERIFY_AND_CLOSE_FAILURE), ubi_write_filesystem);
+    g_test_add_data_func("/ubi/filesystem/close-failure", GINT_TO_POINTER(FS_CLOSE_FAILURE),
+                         ubi_write_filesystem);
 
     int ret = g_test_run();
 

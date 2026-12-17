@@ -6,7 +6,6 @@
 #define G_LOG_DOMAIN "partup-ubi"
 
 #include <glib.h>
-#include <glib/gstdio.h>
 #include <mtd/ubi-user.h>
 #include "pu-checksum.h"
 #include "pu-error.h"
@@ -828,16 +827,23 @@ pu_ubi_write_volume_data(PuUbiVolume *volume,
     return TRUE;
 }
 
-static gboolean
-pu_ubi_write_volume_filesystem(PuUbiVolume *volume,
+gboolean
+pu_ubi_write_volume_filesystem(const PuUbiVolume *volume,
                                const gchar *volume_node,
                                const gchar *prefix,
                                gboolean skip_checksums,
+                               const PuUbiFilesystemOps *ops,
                                GError **error)
 {
-    g_autofree gchar *mount_point = NULL;
+    PuMountSession *session = NULL;
+    gboolean success = FALSE;
 
-    if (!pu_ubi_mkfs_ubifs(volume_node, volume->mkfs_extra_args, error))
+    g_return_val_if_fail(volume != NULL, FALSE);
+    g_return_val_if_fail(volume_node != NULL, FALSE);
+    g_return_val_if_fail(ops != NULL, FALSE);
+    g_return_val_if_fail(error == NULL || *error == NULL, FALSE);
+
+    if (!ops->mkfs(volume_node, volume->mkfs_extra_args, error))
         return FALSE;
 
     if (!volume->input) {
@@ -845,60 +851,72 @@ pu_ubi_write_volume_filesystem(PuUbiVolume *volume,
         return TRUE;
     }
 
-    mount_point = pu_create_mount_point(volume->name, error);
-    if (!mount_point)
-        return FALSE;
-
-    for (GList *i = volume->input; i != NULL; i = i->next) {
+    for (const GList *i = volume->input; i != NULL; i = i->next) {
         PuUbiVolumeInput *input = i->data;
         g_autofree gchar *path = NULL;
+        gboolean is_image;
+        const gchar *mount_point;
 
         path = pu_path_from_filename(input->filename, prefix, error);
         if (!path) {
             g_prefix_error(error, "Failed parsing input filename for UBI volume "
                            "'%s': ", volume->name);
-            return FALSE;
+            goto cleanup;
         }
 
         if (!pu_ubi_verify_input(input, path, skip_checksums, error))
-            return FALSE;
+            goto cleanup;
 
-        if (pu_ubi_is_ubifs_image(input->filename)) {
-            if (!pu_ubi_update_volume(volume_node, path, error))
-                return FALSE;
+        is_image = pu_ubi_is_ubifs_image(input->filename);
+        if (is_image) {
+            if (session) {
+                g_set_error(error, PU_ERROR, PU_ERROR_UBI_FORMAT,
+                            "Cannot write UBIFS image '%s' to mounted volume '%s'",
+                            input->filename, volume->name);
+                goto cleanup;
+            }
+            if (!ops->update(volume_node, path, error))
+                goto cleanup;
+        }
 
-            /* Mount to let UBIFS resize the filesystem to the volume size. */
-            if (!pu_mount(volume_node, mount_point, volume->filesystem, NULL, error))
-                return FALSE;
-            if (!pu_umount(mount_point, error))
-                return FALSE;
-        } else if (g_regex_match_simple(".tar", path, G_REGEX_CASELESS, 0)) {
-            if (!pu_mount(volume_node, mount_point, volume->filesystem, NULL, error))
-                return FALSE;
+        /* Mount even an image-only volume so UBIFS can resize it. */
+        if (!session) {
+            session = ops->mount_open(volume_node, volume->filesystem, NULL, error);
+            if (!session)
+                goto cleanup;
+        }
+        if (is_image)
+            continue;
+
+        mount_point = ops->mount_path(session);
+        if (g_regex_match_simple(".tar", path, G_REGEX_CASELESS, 0)) {
             if (!pu_archive_extract(path, mount_point, error)) {
                 g_prefix_error(error, "Failed extracting file '%s' to UBI volume "
                                "'%s': ", input->filename, volume->name);
-                return FALSE;
+                goto cleanup;
             }
-            if (!pu_umount(mount_point, error))
-                return FALSE;
-        } else {
-            if (!pu_mount(volume_node, mount_point, volume->filesystem, NULL, error))
-                return FALSE;
-            if (!pu_file_copy(path, mount_point, error)) {
-                g_prefix_error(error, "Failed copying file '%s' to UBI volume "
-                               "'%s': ", input->filename, volume->name);
-                return FALSE;
-            }
-            if (!pu_umount(mount_point, error))
-                return FALSE;
+        } else if (!pu_file_copy(path, mount_point, error)) {
+            g_prefix_error(error, "Failed copying file '%s' to UBI volume "
+                           "'%s': ", input->filename, volume->name);
+            goto cleanup;
         }
     }
 
-    g_rmdir(mount_point);
+    success = TRUE;
 
-    return TRUE;
+cleanup:
+    if (session && !ops->mount_close(session, error))
+        return FALSE;
+    return success;
 }
+
+static const PuUbiFilesystemOps filesystem_ops = {
+    .mkfs = pu_ubi_mkfs_ubifs,
+    .update = pu_ubi_update_volume,
+    .mount_open = pu_mount_session_open,
+    .mount_path = pu_mount_session_get_path,
+    .mount_close = pu_mount_session_close,
+};
 
 static gboolean
 pu_ubi_write_volume(PuUbiVolume *volume,
@@ -925,7 +943,7 @@ pu_ubi_write_volume(PuUbiVolume *volume,
 
     if (volume->filesystem)
         return pu_ubi_write_volume_filesystem(volume, volume_node, prefix,
-                                              skip_checksums, error);
+                                              skip_checksums, &filesystem_ops, error);
 
     if (!volume->input) {
         g_debug("No input specified. Skipping UBI volume '%s'", volume->name);

@@ -7,6 +7,7 @@
 #define PARTUP_UBI_H
 
 #include "pu-config.h"
+#include "pu-mount.h"
 
 typedef enum {
     /* Dynamic volumes are the default UBI volume type and may be resized. */
@@ -33,6 +34,23 @@ typedef struct _PuUbiVolume {
     gboolean expand;
     GList *input;
 } PuUbiVolume;
+
+/* Device operations used when populating a UBIFS volume. */
+typedef struct {
+    gboolean (*mkfs)(const gchar *node, const gchar *extra_args, GError **error);
+    gboolean (*update)(const gchar *node, const gchar *path, GError **error);
+    PuMountSession *(*mount_open)(const gchar *source, const gchar *type,
+                                  const gchar *options, GError **error);
+    const gchar *(*mount_path)(const PuMountSession *session);
+    gboolean (*mount_close)(PuMountSession *session, GError **error);
+} PuUbiFilesystemOps;
+
+gboolean pu_ubi_write_volume_filesystem(const PuUbiVolume *volume,
+                                        const gchar *volume_node,
+                                        const gchar *prefix,
+                                        gboolean skip_checksums,
+                                        const PuUbiFilesystemOps *ops,
+                                        GError **error);
 
 gboolean pu_ubi_parse_volumes(GHashTable *ubi,
                               const gchar *prefix,

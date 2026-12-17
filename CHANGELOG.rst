@@ -40,6 +40,9 @@
    invalid fixed sizes, and ``size`` with ``expand: true``. Raw volumes accept
    at most one input, and prebuilt ``.ubifs`` images must be the first input
    on a UBIFS volume.
+-  Use a unique mount directory for each UBIFS volume and reuse the mount
+   across inputs. Unmount and remove the temporary directory after an input
+   fails, without hiding the original error if cleanup also fails.
 
 .. rubric:: Contributors
 
