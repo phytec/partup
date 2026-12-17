@@ -84,22 +84,24 @@ development branch. Document these decisions explicitly.
 - `src/pu-ubi.c`
 - `src/pu-mount.c`
 - `src/pu-mount.h`
-- `tests/mtd.c`
-- `tests/mount-root.c` or a dedicated new test file
+- `src/pu-ubi.h`
+- `tests/ubi.c`
+- `tests/mount-root.c`
+- `CHANGELOG.rst`
 
 **Tasks:**
 
-- [ ] Stop using configuration-provided volume names directly as mount directory
+- [x] Stop using configuration-provided volume names directly as mount directory
       names.
-- [ ] Create unique mount directories underneath the existing mount prefix.
-- [ ] Introduce a common cleanup path for UBIFS operations.
-- [ ] Track whether a filesystem is currently mounted.
-- [ ] Attempt to unmount filesystems on every error path.
-- [ ] Remove temporary mount directories after successful unmounting.
-- [ ] Preserve the original error when cleanup also fails.
-- [ ] Avoid repeated mounting and unmounting between consecutive filesystem
+- [x] Create unique mount directories underneath the existing mount prefix.
+- [x] Introduce a common cleanup path for UBIFS operations.
+- [x] Track whether a filesystem is currently mounted.
+- [x] Attempt to unmount filesystems on every error path.
+- [x] Remove temporary mount directories after successful unmounting.
+- [x] Preserve the original error when cleanup also fails.
+- [x] Avoid repeated mounting and unmounting between consecutive filesystem
       inputs where practical.
-- [ ] Add tests for cleanup following extraction, copying and verification
+- [x] Add tests for cleanup following extraction, copying and verification
       failures.
 
 **Acceptance criteria:**
@@ -108,6 +110,10 @@ development branch. Document these decisions explicitly.
 - Mount directory paths cannot be influenced through volume names.
 - Installation retries do not require manual cleanup under normal failure
   conditions.
+
+**Validation:** The unprivileged suite covers UBIFS failure handling with
+simulated device operations. The mount-session tests using disposable ext4
+images were built but not run; real UBIFS integration remains in section 9.
 
 ## 4. Improve volume allocation and size validation — P1
 
