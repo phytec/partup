@@ -108,6 +108,12 @@ device names are valid::
    with ``CONFIG_MTD_PARTITIONED_MASTER``, so that the master device is exposed
    even if the MTD is already partitioned.
 
+   Installing a partition with UBI volumes always formats that partition.
+   A layout that combines ``ubi`` with ``erase: false`` is rejected before the
+   target device is modified. The installer also checks UBI volume names,
+   sizes, and input order before modifying the target. See :ref:`ubi-volumes`
+   for the layout rules.
+
 .. _example-usage:
 
 Example Usage

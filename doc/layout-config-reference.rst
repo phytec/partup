@@ -292,7 +292,8 @@ contained partitions of an MTD. Each entry may contain the following options:
 
 ``erase`` :badge-type:`boolean` :badge-since:`3.0.0`
    Erases the partition after creation and before writing any data. The default
-   value is ``true``.
+   value is ``true``. Setting ``erase: false`` is not allowed with ``ubi``,
+   because formatting a UBI partition always erases its previous contents.
 
 ``expand`` :badge-type:`boolean` :badge-since:`3.0.0`
    Expand a partition to the rest of the device. Only the last partition can be
@@ -335,15 +336,15 @@ The ``ubi`` mapping contains the following option:
    the following options:
 
    ``name`` :badge-type:`string` :badge-state:`required` :badge-since:`5.0.0`
-      The volume name. UBI requires volume names to be unique within a UBI
-      device and to be at most 63 characters long.
+      The volume name must be non-empty, no longer than 127 bytes, and unique
+      within the UBI device. Different UBI devices may reuse the same name.
 
    ``size`` :badge-type:`integer` :badge-type:`string` :badge-since:`5.0.0`
-      The size of the volume. This scalar is mandatory, unless the volume is
-      expanded. The same units as for the partition's ``size`` are supported,
-      e.g. ``12kiB`` or ``34MB``. When no unit is specified, the default is
-      bytes. UBI rounds the size up to whole logical eraseblocks (LEB), so a
-      volume may become slightly larger than specified.
+      The size of a fixed volume must be positive. Omit ``size`` when
+      ``expand: true``. The same units as for the partition's ``size`` are
+      supported, e.g. ``12kiB`` or ``34MB``. When no unit is specified, the
+      default is bytes. UBI rounds the size up to whole logical eraseblocks
+      (LEB), so a volume may become slightly larger than specified.
 
    ``type`` :badge-type:`string` :badge-since:`5.0.0`
       The volume type. Possible options are:
@@ -391,10 +392,13 @@ The ``ubi`` mapping contains the following option:
 
       Volumes with a filesystem get their input files copied into the mounted
       filesystem, or extracted if they are archives. UBIFS images are written
-      directly to the volume and are then mounted once, so that UBIFS can
-      resize the filesystem to the whole volume. Volumes without a filesystem
-      are written directly with ``ubiupdatevol``. Such a volume takes only one
-      input file, because writing replaces the whole volume's content.
+      directly to the volume and are then mounted once so that UBIFS can
+      resize the filesystem. A prebuilt ``.ubifs`` image must be the first
+      input if present. Ordinary files and archives can follow it.
+
+      Volumes without a filesystem accept at most one input file. It is
+      written directly with ``ubiupdatevol``, which replaces the entire volume's
+      contents.
 
       Raw volume writes are always being verified by reading the volume back
       and checking it against the input's SHA256 sum. The checksum is not

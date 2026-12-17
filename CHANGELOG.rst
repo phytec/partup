@@ -35,6 +35,11 @@
    volumes is accounted for regardless of volume order in the layout.
 
    This needs the kernel's UBI and UBIFS modules to be available.
+-  Validate MTD and UBI layouts before modifying the target device. Reject
+   ``erase: false`` on UBI partitions, invalid or duplicate volume names,
+   invalid fixed sizes, and ``size`` with ``expand: true``. Raw volumes accept
+   at most one input, and prebuilt ``.ubifs`` images must be the first input
+   on a UBIFS volume.
 
 .. rubric:: Contributors
 
