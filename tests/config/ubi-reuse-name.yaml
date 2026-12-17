@@ -1,0 +1,17 @@
+api-version: 5
+supported-device-types:
+  - mtd
+partitions:
+  - name: first
+    size: 16MiB
+    ubi:
+      volumes:
+        - name: data
+          size: 8MiB
+          expand: false
+  - name: second
+    size: 16MiB
+    ubi:
+      volumes:
+        - name: data
+          expand: true

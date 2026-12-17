@@ -7,6 +7,7 @@
 
 #include <glib.h>
 #include <glib/gstdio.h>
+#include <mtd/ubi-user.h>
 #include "pu-checksum.h"
 #include "pu-error.h"
 #include "pu-file.h"
@@ -14,6 +15,7 @@
 #include "pu-mount.h"
 #include "pu-utils.h"
 #include "pu-ubi.h"
+#include "pu-unit.h"
 
 static void
 pu_ubi_volume_input_free(PuUbiVolumeInput *input)
@@ -56,20 +58,25 @@ pu_ubi_volumes_free(GList *volumes)
 }
 
 static gboolean
-pu_ubi_parse_volume_input(GHashTable *volume,
+pu_ubi_is_ubifs_image(const gchar *filename)
+{
+    return g_str_has_suffix(filename, ".ubifs");
+}
+
+static gboolean
+pu_ubi_parse_volume_input(GHashTable *mapping,
                           const gchar *prefix,
-                          GList **input,
+                          PuUbiVolume *volume,
                           GError **error)
 {
-    PuConfigValue *value_input = g_hash_table_lookup(volume, "input");
+    PuConfigValue *value_input;
     GList *input_list;
-    g_autofree gchar *name = NULL;
 
+    g_return_val_if_fail(mapping != NULL, FALSE);
     g_return_val_if_fail(volume != NULL, FALSE);
-    g_return_val_if_fail(input != NULL, FALSE);
     g_return_val_if_fail(error == NULL || *error == NULL, FALSE);
 
-    name = pu_hash_table_lookup_string(volume, "name", NULL);
+    value_input = g_hash_table_lookup(mapping, "input");
 
     if (!value_input) {
         g_debug("No entry 'input' found. Skipping...");
@@ -79,10 +86,17 @@ pu_ubi_parse_volume_input(GHashTable *volume,
     if (value_input->type != PU_CONFIG_VALUE_TYPE_SEQUENCE) {
         g_set_error(error, PU_ERROR, PU_ERROR_UBI_PARSE,
                     "'input' of volume '%s' does not contain a sequence",
-                    name);
+                    volume->name);
         return FALSE;
     }
     input_list = value_input->data.sequence;
+
+    if (!volume->filesystem && input_list && input_list->next) {
+        g_set_error(error, PU_ERROR, PU_ERROR_UBI_PARSE,
+                    "Volume '%s' without a filesystem accepts at most one input",
+                    volume->name);
+        return FALSE;
+    }
 
     for (GList *i = input_list; i != NULL; i = i->next) {
         PuConfigValue *v = i->data;
@@ -93,26 +107,43 @@ pu_ubi_parse_volume_input(GHashTable *volume,
         if (v->type != PU_CONFIG_VALUE_TYPE_MAPPING) {
             g_set_error(error, PU_ERROR, PU_ERROR_UBI_PARSE,
                         "'input' of volume '%s' does not contain sequence "
-                        "of mappings", name);
+                        "of mappings", volume->name);
+            return FALSE;
+        }
+
+        PuConfigValue *filename = g_hash_table_lookup(v->data.mapping, "filename");
+        if (!filename || filename->type != PU_CONFIG_VALUE_TYPE_STRING ||
+            !*filename->data.string) {
+            g_set_error(error, PU_ERROR, PU_ERROR_UBI_PARSE,
+                        "Input of volume '%s' must have a non-empty string filename",
+                        volume->name);
+            return FALSE;
+        }
+
+        if (volume->filesystem && i != input_list &&
+            pu_ubi_is_ubifs_image(filename->data.string)) {
+            g_set_error(error, PU_ERROR, PU_ERROR_UBI_PARSE,
+                        "UBIFS image '%s' must be the first input of volume '%s'",
+                        filename->data.string, volume->name);
             return FALSE;
         }
 
         in = g_new0(PuUbiVolumeInput, 1);
-        in->filename = pu_hash_table_lookup_string(v->data.mapping, "filename", "");
+        in->filename = g_strdup(filename->data.string);
         in->md5sum = pu_hash_table_lookup_string(v->data.mapping, "md5sum", "");
         in->sha256sum = pu_hash_table_lookup_string(v->data.mapping, "sha256sum", "");
 
         path = pu_path_from_filename(in->filename, prefix, error);
         if (path == NULL) {
             g_prefix_error(error, "Failed parsing input filename for volume '%s': ",
-                           name);
+                           volume->name);
             return FALSE;
         }
 
         size = pu_file_get_size(path, error);
         if (size == 0) {
             g_prefix_error(error, "Failed retrieving file size of input '%s' "
-                           "for volume '%s': ", in->filename, name);
+                           "for volume '%s': ", in->filename, volume->name);
             return FALSE;
         }
         in->_size = size;
@@ -120,10 +151,50 @@ pu_ubi_parse_volume_input(GHashTable *volume,
         g_debug("Parsed volume input: filename=%s md5sum=%s sha256sum=%s",
                 in->filename, in->md5sum, in->sha256sum);
 
-        *input = g_list_prepend(*input, g_steal_pointer(&in));
+        volume->input = g_list_prepend(volume->input, g_steal_pointer(&in));
     }
 
-    *input = g_list_reverse(*input);
+    volume->input = g_list_reverse(volume->input);
+
+    return TRUE;
+}
+
+static gboolean
+pu_ubi_parse_volume_size(GHashTable *mapping,
+                         PuUbiVolume *volume,
+                         GError **error)
+{
+    PuConfigValue *size = g_hash_table_lookup(mapping, "size");
+
+    if (volume->expand) {
+        if (size) {
+            g_set_error(error, PU_ERROR, PU_ERROR_UBI_PARSE,
+                        "Volume '%s' cannot specify both 'size' and 'expand: true'",
+                        volume->name);
+            return FALSE;
+        }
+        return TRUE;
+    }
+
+    if (!size) {
+        g_set_error(error, PU_ERROR, PU_ERROR_UBI_PARSE,
+                    "Volume '%s' is missing a size", volume->name);
+        return FALSE;
+    }
+
+    if (size->type == PU_CONFIG_VALUE_TYPE_INTEGER_10 ||
+        size->type == PU_CONFIG_VALUE_TYPE_INTEGER_16) {
+        volume->size = size->data.integer;
+    } else if (size->type == PU_CONFIG_VALUE_TYPE_STRING) {
+        if (!pu_unit_parse_bytes(size->data.string, &volume->size))
+            volume->size = 0;
+    }
+
+    if (volume->size <= 0) {
+        g_set_error(error, PU_ERROR, PU_ERROR_UBI_PARSE,
+                    "Volume '%s' must specify a valid positive size", volume->name);
+        return FALSE;
+    }
 
     return TRUE;
 }
@@ -134,14 +205,16 @@ pu_ubi_parse_volumes(GHashTable *ubi,
                      GList **volumes,
                      GError **error)
 {
-    PuConfigValue *value_volumes = g_hash_table_lookup(ubi, "volumes");
+    PuConfigValue *value_volumes;
     GList *volumes_list;
+    g_autoptr(GHashTable) names = NULL;
 
     g_return_val_if_fail(ubi != NULL, FALSE);
     g_return_val_if_fail(volumes != NULL, FALSE);
     g_return_val_if_fail(*volumes == NULL, FALSE);
     g_return_val_if_fail(error == NULL || *error == NULL, FALSE);
 
+    value_volumes = g_hash_table_lookup(ubi, "volumes");
     if (!value_volumes) {
         g_set_error(error, PU_ERROR, PU_ERROR_UBI_PARSE,
                     "'ubi' is missing a 'volumes' sequence");
@@ -161,6 +234,7 @@ pu_ubi_parse_volumes(GHashTable *ubi,
         return FALSE;
     }
 
+    names = g_hash_table_new(g_str_hash, g_str_equal);
     for (GList *p = volumes_list; p != NULL; p = p->next) {
         PuConfigValue *v = p->data;
         g_autoptr(PuUbiVolume) volume = NULL;
@@ -172,19 +246,36 @@ pu_ubi_parse_volumes(GHashTable *ubi,
             return FALSE;
         }
 
-        volume = g_new0(PuUbiVolume, 1);
-        volume->name = pu_hash_table_lookup_string(v->data.mapping, "name", NULL);
-        volume->size = pu_hash_table_lookup_bytes(v->data.mapping, "size", 0);
-        volume->filesystem = NULL;
-        volume->mkfs_extra_args = pu_hash_table_lookup_string(v->data.mapping,
-                                                              "mkfs-extra-args", NULL);
-        volume->expand = pu_hash_table_lookup_boolean(v->data.mapping, "expand", FALSE);
-
-        if (!volume->name) {
+        PuConfigValue *name = g_hash_table_lookup(v->data.mapping, "name");
+        if (!name || name->type != PU_CONFIG_VALUE_TYPE_STRING || !*name->data.string) {
             g_set_error(error, PU_ERROR, PU_ERROR_UBI_PARSE,
-                        "Volume is missing a name");
+                        "Volume must have a non-empty string name");
             return FALSE;
         }
+        if (strlen(name->data.string) > UBI_MAX_VOLUME_NAME) {
+            g_set_error(error, PU_ERROR, PU_ERROR_UBI_PARSE,
+                        "Volume name '%s' exceeds %d bytes",
+                        name->data.string, UBI_MAX_VOLUME_NAME);
+            return FALSE;
+        }
+        if (!g_hash_table_add(names, name->data.string)) {
+            g_set_error(error, PU_ERROR, PU_ERROR_UBI_PARSE,
+                        "Duplicate volume name '%s'", name->data.string);
+            return FALSE;
+        }
+
+        PuConfigValue *expand = g_hash_table_lookup(v->data.mapping, "expand");
+        if (expand && expand->type != PU_CONFIG_VALUE_TYPE_BOOLEAN) {
+            g_set_error(error, PU_ERROR, PU_ERROR_UBI_PARSE,
+                        "'expand' of volume '%s' must be a boolean", name->data.string);
+            return FALSE;
+        }
+
+        volume = g_new0(PuUbiVolume, 1);
+        volume->name = g_strdup(name->data.string);
+        volume->mkfs_extra_args = pu_hash_table_lookup_string(v->data.mapping,
+                                                              "mkfs-extra-args", NULL);
+        volume->expand = expand && expand->data.boolean;
 
         type_str = pu_hash_table_lookup_string(v->data.mapping, "type", "dynamic");
         if (g_str_equal(type_str, "dynamic")) {
@@ -228,13 +319,10 @@ pu_ubi_parse_volumes(GHashTable *ubi,
             }
         }
 
-        if (volume->size == 0 && !volume->expand) {
-            g_set_error(error, PU_ERROR, PU_ERROR_UBI_PARSE,
-                        "Volume '%s' is missing a size", volume->name);
+        if (!pu_ubi_parse_volume_size(v->data.mapping, volume, error))
             return FALSE;
-        }
 
-        if (!pu_ubi_parse_volume_input(v->data.mapping, prefix, &volume->input, error))
+        if (!pu_ubi_parse_volume_input(v->data.mapping, prefix, volume, error))
             return FALSE;
 
         /* Expanding volumes have no size yet and are not checked. */
@@ -775,7 +863,16 @@ pu_ubi_write_volume_filesystem(PuUbiVolume *volume,
         if (!pu_ubi_verify_input(input, path, skip_checksums, error))
             return FALSE;
 
-        if (g_regex_match_simple(".tar", path, G_REGEX_CASELESS, 0)) {
+        if (pu_ubi_is_ubifs_image(input->filename)) {
+            if (!pu_ubi_update_volume(volume_node, path, error))
+                return FALSE;
+
+            /* Mount to let UBIFS resize the filesystem to the volume size. */
+            if (!pu_mount(volume_node, mount_point, volume->filesystem, NULL, error))
+                return FALSE;
+            if (!pu_umount(mount_point, error))
+                return FALSE;
+        } else if (g_regex_match_simple(".tar", path, G_REGEX_CASELESS, 0)) {
             if (!pu_mount(volume_node, mount_point, volume->filesystem, NULL, error))
                 return FALSE;
             if (!pu_archive_extract(path, mount_point, error)) {
@@ -783,15 +880,6 @@ pu_ubi_write_volume_filesystem(PuUbiVolume *volume,
                                "'%s': ", input->filename, volume->name);
                 return FALSE;
             }
-            if (!pu_umount(mount_point, error))
-                return FALSE;
-        } else if (g_regex_match_simple(".ubifs$", path, 0, 0)) {
-            if (!pu_ubi_update_volume(volume_node, path, error))
-                return FALSE;
-
-            /* Mount to let UBIFS resize the filesystem to the volume size. */
-            if (!pu_mount(volume_node, mount_point, volume->filesystem, NULL, error))
-                return FALSE;
             if (!pu_umount(mount_point, error))
                 return FALSE;
         } else {

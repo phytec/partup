@@ -15,19 +15,31 @@
 static const gchar *device_path = "/dev/mtd0";
 
 static void
-mtd_ubi(void)
+mtd_ubi_success(const gchar *config_file)
 {
     g_autoptr(GError) error = NULL;
     g_autoptr(PuConfig) config = NULL;
     g_autoptr(PuMtd) mtd = NULL;
 
-    config = pu_config_new_from_file("config/ubi.yaml", &error);
+    config = pu_config_new_from_file(config_file, &error);
     g_assert_no_error(error);
     g_assert_nonnull(config);
 
     mtd = pu_mtd_new(device_path, config, "data", FALSE, &error);
     g_assert_no_error(error);
     g_assert_nonnull(mtd);
+}
+
+static void
+mtd_ubi(void)
+{
+    mtd_ubi_success("config/ubi.yaml");
+}
+
+static void
+mtd_ubi_reuse_name(void)
+{
+    mtd_ubi_success("config/ubi-reuse-name.yaml");
 }
 
 static void
@@ -125,6 +137,168 @@ mtd_ubi_erase_disabled(void)
     mtd_ubi_fail("config/ubi-erase-disabled.yaml", PU_ERROR_MTD_PARSE);
 }
 
+/* These layouts only need non-empty files; no filesystem image is mounted. */
+static void
+mtd_ubi_check_volumes(const gchar *volumes,
+                      gint expected_code,
+                      const gchar *expected_message)
+{
+    static const gchar *inputs[] = {
+        "image.ubifs", "data.txt", "files.tar", "copy.ubifs.backup", "copyxubifs",
+    };
+    g_autoptr(GError) error = NULL;
+    g_autoptr(PuConfig) config = NULL;
+    g_autoptr(PuMtd) mtd = NULL;
+    g_autofree gchar *dir = g_dir_make_tmp("partup-mtd-XXXXXX", &error);
+    g_assert_no_error(error);
+    g_assert_nonnull(dir);
+
+    g_autofree gchar *path = g_build_filename(dir, "layout.yaml", NULL);
+    g_autofree gchar *layout = g_strconcat("api-version: 5\n"
+                                          "partitions:\n"
+                                          "  - name: rootfs\n"
+                                          "    size: 400MiB\n"
+                                          "    ubi:\n"
+                                          "      volumes:\n", volumes, NULL);
+    g_assert_true(g_file_set_contents(path, layout, -1, &error));
+    g_assert_no_error(error);
+    for (gsize i = 0; i < G_N_ELEMENTS(inputs); i++) {
+        g_autofree gchar *input = g_build_filename(dir, inputs[i], NULL);
+        g_assert_true(g_file_set_contents(input, "test", -1, &error));
+        g_assert_no_error(error);
+    }
+
+    config = pu_config_new_from_file(path, &error);
+    if (expected_code == PU_ERROR_CONFIG_PARSING_FAILED) {
+        g_assert_null(config);
+    } else {
+        g_assert_no_error(error);
+        g_assert_nonnull(config);
+        mtd = pu_mtd_new(device_path, config, dir, FALSE, &error);
+    }
+
+    if (expected_message) {
+        g_assert_error(error, PU_ERROR, expected_code);
+        g_assert_true(g_pattern_match_simple(expected_message, error->message));
+        g_assert_null(mtd);
+    } else {
+        g_assert_no_error(error);
+        g_assert_nonnull(mtd);
+    }
+
+    for (gsize i = 0; i < G_N_ELEMENTS(inputs); i++) {
+        g_autofree gchar *input = g_build_filename(dir, inputs[i], NULL);
+        g_assert_cmpint(g_remove(input), ==, 0);
+    }
+    g_assert_cmpint(g_remove(path), ==, 0);
+    g_assert_cmpint(g_rmdir(dir), ==, 0);
+}
+
+static void
+mtd_ubi_names(void)
+{
+    mtd_ubi_check_volumes("        - name: ''\n          size: 8MiB\n",
+                          PU_ERROR_UBI_PARSE, "*non-empty string name*");
+    mtd_ubi_check_volumes("        - name: 42\n          size: 8MiB\n",
+                          PU_ERROR_UBI_PARSE, "*non-empty string name*");
+    mtd_ubi_check_volumes("        - name: data\n          size: 8MiB\n"
+                          "        - name: data\n          size: 8MiB\n",
+                          PU_ERROR_UBI_PARSE, "*Duplicate volume name 'data'*");
+
+    /* Both prefixes have 126 bytes, despite having different character counts. */
+    g_autofree gchar *ascii = g_strnfill(126, 'a');
+    g_autofree gchar *utf8 = g_strnfill(126, ' ');
+    for (gsize i = 0; i < 126; i += 2) {
+        utf8[i] = '\xc3';
+        utf8[i + 1] = '\xa9';
+    }
+
+    const gchar *prefixes[] = { ascii, utf8 };
+    for (gsize i = 0; i < G_N_ELEMENTS(prefixes); i++) {
+        g_autofree gchar *accepted = g_strdup_printf(
+                "        - name: '%sx'\n          size: 8MiB\n", prefixes[i]);
+        g_autofree gchar *rejected = g_strdup_printf(
+                "        - name: '%sxx'\n          size: 8MiB\n", prefixes[i]);
+        mtd_ubi_check_volumes(accepted, 0, NULL);
+        mtd_ubi_check_volumes(rejected, PU_ERROR_UBI_PARSE, "*exceeds 127 bytes*");
+    }
+}
+
+static void
+mtd_ubi_sizes(void)
+{
+    static const struct {
+        const gchar *size;
+        gint code;
+        const gchar *message;
+    } cases[] = {
+        { "1", 0, NULL },
+        { "0x10", 0, NULL },
+        { "9223372036854775807", 0, NULL },
+        { "0", PU_ERROR_UBI_PARSE, "*valid positive size*" },
+        { "-1", PU_ERROR_UBI_PARSE, "*valid positive size*" },
+        { "bogus", PU_ERROR_UBI_PARSE, "*valid positive size*" },
+        { "true", PU_ERROR_UBI_PARSE, "*valid positive size*" },
+        { "null", PU_ERROR_UBI_PARSE, "*valid positive size*" },
+        { "8796093022208MiB", PU_ERROR_UBI_PARSE, "*valid positive size*" },
+        { "9223372036854775808", PU_ERROR_CONFIG_PARSING_FAILED, "*out-of-range integer*" },
+        { "0x8000000000000000", PU_ERROR_CONFIG_PARSING_FAILED, "*out-of-range integer*" },
+        { "!!int bogus", PU_ERROR_CONFIG_PARSING_FAILED, "*Invalid*integer*" },
+    };
+    for (gsize i = 0; i < G_N_ELEMENTS(cases); i++) {
+        g_autofree gchar *volumes = g_strdup_printf(
+                "        - name: data\n          size: %s\n", cases[i].size);
+        mtd_ubi_check_volumes(volumes, cases[i].code, cases[i].message);
+    }
+    mtd_ubi_check_volumes("        - name: data\n          size: 8MiB\n"
+                          "          expand: true\n",
+                          PU_ERROR_UBI_PARSE, "*both 'size' and 'expand: true'*");
+    mtd_ubi_check_volumes("        - name: data\n          size: null\n"
+                          "          expand: true\n",
+                          PU_ERROR_UBI_PARSE, "*both 'size' and 'expand: true'*");
+    mtd_ubi_check_volumes("        - name: data\n          expand: 'true'\n",
+                          PU_ERROR_UBI_PARSE, "*'expand'*must be a boolean*");
+}
+
+static void
+mtd_ubi_raw_inputs(void)
+{
+    const gchar *raw_types[] = { "type: static", "filesystem: null" };
+    for (gsize i = 0; i < G_N_ELEMENTS(raw_types); i++) {
+        g_autofree gchar *single = g_strdup_printf(
+                "        - name: data\n          size: 8MiB\n          %s\n"
+                "          input:\n            - filename: image.ubifs\n",
+                raw_types[i]);
+        g_autofree gchar *multiple = g_strconcat(single,
+                "            - filename: data.txt\n", NULL);
+        mtd_ubi_check_volumes(single, 0, NULL);
+        mtd_ubi_check_volumes(multiple, PU_ERROR_UBI_PARSE, "*at most one input*");
+    }
+}
+
+static void
+mtd_ubi_filesystem_inputs(void)
+{
+    const gchar *header = "        - name: data\n          size: 8MiB\n"
+                          "          input:\n";
+    const gchar *image = "            - filename: image.ubifs\n";
+    const gchar *files = "            - filename: data.txt\n"
+                         "            - filename: files.tar\n"
+                         "            - filename: copy.ubifs.backup\n"
+                         "            - filename: copyxubifs\n";
+    g_autofree gchar *image_first = g_strconcat(header, image, files, NULL);
+    g_autofree gchar *image_last = g_strconcat(header, files, image, NULL);
+    g_autofree gchar *two_images = g_strconcat(header, image, image, NULL);
+    g_autofree gchar *only_files = g_strconcat(header, files, NULL);
+
+    mtd_ubi_check_volumes(image_first, 0, NULL);
+    mtd_ubi_check_volumes(only_files, 0, NULL);
+    mtd_ubi_check_volumes(image_last, PU_ERROR_UBI_PARSE,
+                          "*'image.ubifs' must be the first input*");
+    mtd_ubi_check_volumes(two_images, PU_ERROR_UBI_PARSE,
+                          "*'image.ubifs' must be the first input*");
+}
+
 static void
 mtd_ubi_allocate_single_expander(void)
 {
@@ -202,6 +376,11 @@ main(int argc,
     g_test_add_func("/mtd/ubi/static-expand", mtd_ubi_static_expand);
     g_test_add_func("/mtd/ubi/input-and-partition", mtd_ubi_input_and_partition);
     g_test_add_func("/mtd/ubi/erase-disabled", mtd_ubi_erase_disabled);
+    g_test_add_func("/mtd/ubi/reuse-name", mtd_ubi_reuse_name);
+    g_test_add_func("/mtd/ubi/names", mtd_ubi_names);
+    g_test_add_func("/mtd/ubi/sizes", mtd_ubi_sizes);
+    g_test_add_func("/mtd/ubi/raw-inputs", mtd_ubi_raw_inputs);
+    g_test_add_func("/mtd/ubi/filesystem-inputs", mtd_ubi_filesystem_inputs);
 
     return g_test_run();
 }
