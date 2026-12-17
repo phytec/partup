@@ -901,6 +901,7 @@ pu_ubi_write_volume_filesystem(const PuUbiVolume *volume,
                                GError **error)
 {
     PuMountSession *session = NULL;
+    const PuUbiVolumeInput *first;
     gboolean success = FALSE;
 
     g_return_val_if_fail(volume != NULL, FALSE);
@@ -908,7 +909,10 @@ pu_ubi_write_volume_filesystem(const PuUbiVolume *volume,
     g_return_val_if_fail(ops != NULL, FALSE);
     g_return_val_if_fail(error == NULL || *error == NULL, FALSE);
 
-    if (!ops->mkfs(volume_node, volume->mkfs_extra_args, error))
+    /* A prebuilt image supplies the filesystem that mkfs would create. */
+    first = volume->input ? volume->input->data : NULL;
+    if ((!first || pu_classify_input(first->filename) != PU_INPUT_UBIFS_IMAGE) &&
+        !ops->mkfs(volume_node, volume->mkfs_extra_args, error))
         return FALSE;
 
     if (!volume->input) {
@@ -943,7 +947,7 @@ pu_ubi_write_volume_filesystem(const PuUbiVolume *volume,
                 goto cleanup;
         }
 
-        /* Mount even an image-only volume so UBIFS can resize it. */
+        /* Mount writable even for an image-only volume so UBIFS can resize. */
         if (!session) {
             session = ops->mount_open(volume_node, volume->filesystem, NULL, error);
             if (!session)

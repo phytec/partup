@@ -240,10 +240,12 @@ ubi_get_capacity_negative_avail_eraseblocks(void)
 }
 
 typedef enum {
+    FS_EMPTY,
     FS_COPY_TWICE,
     FS_ARCHIVE_AND_COPY,
     FS_IMAGE_ONLY,
     FS_IMAGE_AND_COPY,
+    FS_IMAGE_VERIFY_FAILURE,
     FS_EXTRACT_FAILURE,
     FS_COPY_FAILURE,
     FS_VERIFY_FAILURE,
@@ -254,6 +256,7 @@ typedef enum {
 typedef struct {
     gchar *mount_path;
     const gchar *tmp;
+    guint formats;
     guint updates;
     guint mounts;
     guint closes;
@@ -274,6 +277,8 @@ fake_mkfs(const gchar *node,
           G_GNUC_UNUSED GError **error)
 {
     g_assert_cmpstr(node, ==, TEST_VOLUME_NODE);
+    g_assert_cmpuint(filesystem_fixture->mounts, ==, 0);
+    g_assert_cmpuint(filesystem_fixture->formats++, ==, 0);
     return TRUE;
 }
 
@@ -370,12 +375,16 @@ ubi_write_filesystem(gconstpointer user_data)
     PuUbiVolume volume = { .name = "../volume", .filesystem = "ubifs" };
     PuUbiVolumeInput a = { .filename = "first.bin", .md5sum = "", .sha256sum = "" };
     PuUbiVolumeInput b = { .filename = "second.bin", .md5sum = "", .sha256sum = "" };
-    gboolean has_image = test == FS_IMAGE_ONLY || test == FS_IMAGE_AND_COPY;
+    gboolean has_image = test == FS_IMAGE_ONLY || test == FS_IMAGE_AND_COPY ||
+                         test == FS_IMAGE_VERIFY_FAILURE;
+    gboolean expect_mount = test != FS_EMPTY && test != FS_IMAGE_VERIFY_FAILURE;
     gboolean success;
 
     g_assert_no_error(error);
     if (has_image)
         a.filename = "first.ubifs";
+    if (test == FS_IMAGE_VERIFY_FAILURE)
+        a.sha256sum = "intentionally incorrect";
     if (test == FS_EXTRACT_FAILURE)
         b.filename = "invalid.tar";
     else if (test == FS_COPY_FAILURE)
@@ -417,9 +426,11 @@ ubi_write_filesystem(gconstpointer user_data)
         g_assert_no_error(error);
     }
 
-    inputs = g_list_prepend(NULL, &a);
-    if (test != FS_IMAGE_ONLY)
-        inputs = g_list_append(inputs, &b);
+    if (test != FS_EMPTY) {
+        inputs = g_list_prepend(NULL, &a);
+        if (test != FS_IMAGE_ONLY && test != FS_IMAGE_VERIFY_FAILURE)
+            inputs = g_list_append(inputs, &b);
+    }
     volume.input = inputs;
 
     filesystem_fixture = &fixture;
@@ -427,13 +438,17 @@ ubi_write_filesystem(gconstpointer user_data)
                                              FALSE, &ops, &error);
     filesystem_fixture = NULL;
 
-    g_assert_cmpuint(fixture.updates, ==, has_image ? 1 : 0);
-    g_assert_cmpuint(fixture.mounts, ==, 1);
-    g_assert_cmpuint(fixture.closes, ==, 1);
-    g_assert_cmpint(g_file_test(fixture.mount_path, G_FILE_TEST_EXISTS), ==,
-                    fixture.close_fails);
+    g_assert_cmpuint(fixture.formats, ==, has_image ? 0 : 1);
+    g_assert_cmpuint(fixture.updates, ==, has_image && expect_mount ? 1 : 0);
+    g_assert_cmpuint(fixture.mounts, ==, expect_mount ? 1 : 0);
+    g_assert_cmpuint(fixture.closes, ==, expect_mount ? 1 : 0);
+    if (expect_mount) {
+        g_assert_cmpint(g_file_test(fixture.mount_path, G_FILE_TEST_EXISTS), ==,
+                        fixture.close_fails);
+    }
 
     switch (test) {
+    case FS_EMPTY:
     case FS_COPY_TWICE:
     case FS_ARCHIVE_AND_COPY:
     case FS_IMAGE_ONLY:
@@ -451,6 +466,7 @@ ubi_write_filesystem(gconstpointer user_data)
         g_assert_error(error, G_IO_ERROR, G_IO_ERROR_EXISTS);
         g_assert_true(g_str_has_prefix(error->message, "Failed copying file 'first.bin'"));
         break;
+    case FS_IMAGE_VERIFY_FAILURE:
     case FS_VERIFY_FAILURE:
     case FS_VERIFY_AND_CLOSE_FAILURE:
         g_assert_false(success);
@@ -489,6 +505,8 @@ main(int argc,
     g_test_add_func("/ubi/get-capacity/negative-avail-eraseblocks",
                     ubi_get_capacity_negative_avail_eraseblocks);
 
+    g_test_add_data_func("/ubi/filesystem/empty", GINT_TO_POINTER(FS_EMPTY),
+                         ubi_write_filesystem);
     g_test_add_data_func("/ubi/filesystem/copy-twice", GINT_TO_POINTER(FS_COPY_TWICE),
                          ubi_write_filesystem);
     g_test_add_data_func("/ubi/filesystem/archive-and-copy",
@@ -497,6 +515,8 @@ main(int argc,
                          ubi_write_filesystem);
     g_test_add_data_func("/ubi/filesystem/image-and-copy", GINT_TO_POINTER(FS_IMAGE_AND_COPY),
                          ubi_write_filesystem);
+    g_test_add_data_func("/ubi/filesystem/image-verify-failure",
+                         GINT_TO_POINTER(FS_IMAGE_VERIFY_FAILURE), ubi_write_filesystem);
     g_test_add_data_func("/ubi/filesystem/extract-failure", GINT_TO_POINTER(FS_EXTRACT_FAILURE),
                          ubi_write_filesystem);
     g_test_add_data_func("/ubi/filesystem/copy-failure", GINT_TO_POINTER(FS_COPY_FAILURE),

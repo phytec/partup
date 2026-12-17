@@ -49,6 +49,8 @@
    needed and available.
 -  Classify UBIFS inputs by filename suffix. Archive-like directory names and
    names such as ``rootfs.tar.gz.backup`` no longer trigger extraction.
+-  Skip ``mkfs.ubifs`` when writing a prebuilt UBIFS image, while still
+   mounting the image writable afterward so UBIFS can resize it.
 
 .. rubric:: Contributors
 
