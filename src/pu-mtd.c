@@ -476,7 +476,9 @@ pu_mtd_write_data(PuFlash *flash,
         if (p->volumes) {
             g_autofree gchar *ubi_node = NULL;
 
-            ubi_node = pu_ubi_get_ubi_node(part_info->devnum);
+            if (!pu_ubi_get_ubi_node(part_info->devnum, &ubi_node, error))
+                return FALSE;
+
             if (!ubi_node) {
                 g_set_error(error, PU_ERROR, PU_ERROR_UBI_VERIFY,
                             "Failed finding UBI device of partition '%s'",

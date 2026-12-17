@@ -27,6 +27,7 @@ typedef enum {
 
     /* UBI errors */
     PU_ERROR_UBI_PARSE,
+    PU_ERROR_UBI_DISCOVER,
     PU_ERROR_UBI_FORMAT,
     PU_ERROR_UBI_VERIFY,
 

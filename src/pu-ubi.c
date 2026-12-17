@@ -269,18 +269,29 @@ pu_ubi_parse_volumes(GHashTable *ubi,
     return TRUE;
 }
 
-gchar *
+gboolean
 pu_ubi_find_device(const gchar *sysfs_dir,
-                   guint mtd_num)
+                   guint mtd_num,
+                   gchar **ubi_node,
+                   GError **error)
 {
     g_autoptr(GDir) dir = NULL;
+    g_autoptr(GError) local_error = NULL;
     const gchar *name;
 
-    g_return_val_if_fail(sysfs_dir != NULL, NULL);
+    g_return_val_if_fail(sysfs_dir != NULL, FALSE);
+    g_return_val_if_fail(ubi_node != NULL, FALSE);
+    g_return_val_if_fail(*ubi_node == NULL, FALSE);
+    g_return_val_if_fail(error == NULL || *error == NULL, FALSE);
 
-    dir = g_dir_open(sysfs_dir, 0, NULL);
-    if (!dir)
-        return NULL;
+    dir = g_dir_open(sysfs_dir, 0, &local_error);
+    if (!dir) {
+        g_set_error_literal(error, PU_ERROR, PU_ERROR_UBI_DISCOVER,
+                            local_error->message);
+        g_prefix_error(error, "Failed opening UBI sysfs directory '%s': ",
+                       sysfs_dir);
+        return FALSE;
+    }
 
     while ((name = g_dir_read_name(dir)) != NULL) {
         g_autofree gchar *filename = NULL;
@@ -294,25 +305,43 @@ pu_ubi_find_device(const gchar *sysfs_dir,
         if (!pu_file_read_int64(filename, &value, NULL))
             continue;
 
-        if (value == (gint64) mtd_num)
-            return g_strdup_printf("/dev/%s", name);
+        if (value == (gint64) mtd_num) {
+            *ubi_node = g_strdup_printf("/dev/%s", name);
+            return TRUE;
+        }
     }
 
-    return NULL;
+    return TRUE;
 }
 
-static gchar *
-find_volume_node(const gchar *ubi_node,
-                 const gchar *volume_name)
+static gboolean
+find_volume_node(const gchar *sysfs_dir,
+                 const gchar *ubi_node,
+                 const gchar *volume_name,
+                 gchar **volume_node,
+                 GError **error)
 {
     g_autoptr(GDir) dir = NULL;
+    g_autoptr(GError) local_error = NULL;
     g_autofree gchar *pattern = NULL;
     g_autofree gchar *basename = NULL;
     const gchar *name;
 
-    dir = g_dir_open("/sys/class/ubi", 0, NULL);
-    if (!dir)
-        return NULL;
+    g_return_val_if_fail(sysfs_dir != NULL, FALSE);
+    g_return_val_if_fail(ubi_node != NULL, FALSE);
+    g_return_val_if_fail(volume_name != NULL, FALSE);
+    g_return_val_if_fail(volume_node != NULL, FALSE);
+    g_return_val_if_fail(*volume_node == NULL, FALSE);
+    g_return_val_if_fail(error == NULL || *error == NULL, FALSE);
+
+    dir = g_dir_open(sysfs_dir, 0, &local_error);
+    if (!dir) {
+        g_set_error_literal(error, PU_ERROR, PU_ERROR_UBI_DISCOVER,
+                            local_error->message);
+        g_prefix_error(error, "Failed opening UBI sysfs directory '%s': ",
+                       sysfs_dir);
+        return FALSE;
+    }
 
     basename = g_path_get_basename(ubi_node);
     pattern = g_strdup_printf("%s_", basename);
@@ -324,22 +353,26 @@ find_volume_node(const gchar *ubi_node,
         if (!g_str_has_prefix(name, pattern))
             continue;
 
-        filename = g_build_filename("/sys/class/ubi", name, "name", NULL);
+        filename = g_build_filename(sysfs_dir, name, "name", NULL);
         if (!g_file_get_contents(filename, &contents, NULL, NULL))
             continue;
 
         g_strchomp(contents);
-        if (g_str_equal(contents, volume_name))
-            return g_strdup_printf("/dev/%s", name);
+        if (g_str_equal(contents, volume_name)) {
+            *volume_node = g_strdup_printf("/dev/%s", name);
+            return TRUE;
+        }
     }
 
-    return NULL;
+    return TRUE;
 }
 
-gchar *
-pu_ubi_get_ubi_node(guint mtd_devnum)
+gboolean
+pu_ubi_get_ubi_node(guint mtd_devnum,
+                    gchar **ubi_node,
+                    GError **error)
 {
-    return pu_ubi_find_device("/sys/class/ubi", mtd_devnum);
+    return pu_ubi_find_device("/sys/class/ubi", mtd_devnum, ubi_node, error);
 }
 
 gboolean
@@ -351,7 +384,9 @@ pu_ubi_detach(guint mtd_devnum,
 
     g_return_val_if_fail(error == NULL || *error == NULL, FALSE);
 
-    ubi_node = pu_ubi_find_device("/sys/class/ubi", mtd_devnum);
+    if (!pu_ubi_find_device("/sys/class/ubi", mtd_devnum, &ubi_node, error))
+        return FALSE;
+
     if (!ubi_node) {
         g_debug("No UBI device attached to MTD %u", mtd_devnum);
         return TRUE;
@@ -409,7 +444,9 @@ pu_ubi_attach(guint mtd_devnum,
         return FALSE;
     }
 
-    *ubi_node = pu_ubi_find_device("/sys/class/ubi", mtd_devnum);
+    if (!pu_ubi_find_device("/sys/class/ubi", mtd_devnum, ubi_node, error))
+        return FALSE;
+
     if (*ubi_node == NULL) {
         g_set_error(error, PU_ERROR, PU_ERROR_UBI_FORMAT,
                     "Failed finding UBI device of MTD %u", mtd_devnum);
@@ -421,8 +458,9 @@ pu_ubi_attach(guint mtd_devnum,
     return TRUE;
 }
 
-static gboolean
-pu_ubi_get_capacity(const gchar *ubi_node,
+gboolean
+pu_ubi_get_capacity(const gchar *sysfs_dir,
+                    const gchar *ubi_node,
                     gint64 *leb_size,
                     gint64 *eraseblocks_available,
                     GError **error)
@@ -431,6 +469,7 @@ pu_ubi_get_capacity(const gchar *ubi_node,
     g_autofree gchar *leb_size_path = NULL;
     g_autofree gchar *avail_eraseblocks_path = NULL;
 
+    g_return_val_if_fail(sysfs_dir != NULL, FALSE);
     g_return_val_if_fail(ubi_node != NULL, FALSE);
     g_return_val_if_fail(leb_size != NULL, FALSE);
     g_return_val_if_fail(eraseblocks_available != NULL, FALSE);
@@ -438,7 +477,7 @@ pu_ubi_get_capacity(const gchar *ubi_node,
 
     basename = g_path_get_basename(ubi_node);
 
-    leb_size_path = g_build_filename("/sys/class/ubi", basename, "leb_size",
+    leb_size_path = g_build_filename(sysfs_dir, basename, "leb_size",
                                      NULL);
     if (!pu_file_read_int64(leb_size_path, leb_size, error)) {
         g_prefix_error(error, "Failed reading LEB size of UBI device '%s': ",
@@ -446,7 +485,7 @@ pu_ubi_get_capacity(const gchar *ubi_node,
         return FALSE;
     }
 
-    avail_eraseblocks_path = g_build_filename("/sys/class/ubi", basename,
+    avail_eraseblocks_path = g_build_filename(sysfs_dir, basename,
                                               "avail_eraseblocks", NULL);
     if (!pu_file_read_int64(avail_eraseblocks_path, eraseblocks_available,
                             error)) {
@@ -550,7 +589,8 @@ pu_ubi_create_volumes(const gchar *ubi_node,
         return TRUE;
 
     /* The attached UBI device already accounts for its own reservations. */
-    if (!pu_ubi_get_capacity(ubi_node, &leb_size, &available_lebs, error))
+    if (!pu_ubi_get_capacity("/sys/class/ubi", ubi_node, &leb_size,
+                             &available_lebs, error))
         return FALSE;
 
     if (!pu_ubi_calculate_expanding_size(volumes, leb_size, available_lebs,
@@ -785,7 +825,10 @@ pu_ubi_write_volume(PuUbiVolume *volume,
     g_return_val_if_fail(ubi_node != NULL, FALSE);
     g_return_val_if_fail(error == NULL || *error == NULL, FALSE);
 
-    volume_node = find_volume_node(ubi_node, volume->name);
+    if (!find_volume_node("/sys/class/ubi", ubi_node, volume->name,
+                          &volume_node, error))
+        return FALSE;
+
     if (!volume_node) {
         g_set_error(error, PU_ERROR, PU_ERROR_UBI_VERIFY,
                     "Failed finding UBI volume node of volume '%s'", volume->name);
