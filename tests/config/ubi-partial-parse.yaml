@@ -1,0 +1,22 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Copyright (c) 2026 PHYTEC Messtechnik GmbH
+
+api-version: 5
+partitions:
+  - name: boot
+    size: 8MiB
+    input:
+      filename: random.bin
+  - name: system
+    size: 400MiB
+    ubi:
+      volumes:
+        - name: rootfs
+          size: 8MiB
+          input:
+            - filename: lorem.tar
+        - name: data
+          expand: true
+          input:
+            - filename: lorem.txt
+            - md5sum: invalid-entry-without-a-filename

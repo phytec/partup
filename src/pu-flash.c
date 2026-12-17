@@ -116,6 +116,17 @@ pu_flash_get_property(GObject *object,
 }
 
 static void
+pu_flash_finalize(GObject *object)
+{
+    PuFlashPrivate *priv = pu_flash_get_instance_private(PU_FLASH(object));
+
+    g_free(priv->device_path);
+    g_free(priv->prefix);
+
+    G_OBJECT_CLASS(pu_flash_parent_class)->finalize(object);
+}
+
+static void
 pu_flash_class_init(PuFlashClass *class)
 {
     GObjectClass *object_class = G_OBJECT_CLASS(class);
@@ -126,6 +137,7 @@ pu_flash_class_init(PuFlashClass *class)
 
     object_class->set_property = pu_flash_set_property;
     object_class->get_property = pu_flash_get_property;
+    object_class->finalize = pu_flash_finalize;
 
     props[PROP_DEVICE_PATH] =
         g_param_spec_string("device-path",

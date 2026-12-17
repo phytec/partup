@@ -52,6 +52,7 @@ gboolean pu_ubi_write_volume_filesystem(const PuUbiVolume *volume,
                                         const PuUbiFilesystemOps *ops,
                                         GError **error);
 
+/* On success, the caller owns *volumes. On failure, it remains NULL. */
 gboolean pu_ubi_parse_volumes(GHashTable *ubi,
                               const gchar *prefix,
                               GList **volumes,

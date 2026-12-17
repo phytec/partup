@@ -53,7 +53,6 @@ typedef struct _PuMtdPartitionInfo {
     gint64 offset;
 } PuMtdPartitionInfo;
 typedef struct _PuMtdPartitionEnumerator {
-    GFile *dir;
     GFileEnumerator *dir_enum;
     gchar *sysfs_device_path;
     GRegex *regex_part_num;
@@ -77,10 +76,8 @@ pu_mtd_partition_enumerator_free(PuMtdPartitionEnumerator *part_enum)
     if (!part_enum)
         return;
 
-    g_file_enumerator_close(part_enum->dir_enum, NULL, NULL);
-    g_object_unref(part_enum->dir_enum);
-    g_object_unref(part_enum->dir);
-    g_regex_unref(part_enum->regex_part_num);
+    g_clear_object(&part_enum->dir_enum);
+    g_clear_pointer(&part_enum->regex_part_num, g_regex_unref);
     g_free(part_enum->sysfs_device_path);
     g_free(part_enum);
 }
@@ -91,9 +88,9 @@ static PuMtdPartitionEnumerator *
 pu_mtd_enumerate_partitions(const gchar *device_path,
                             GError **error)
 {
-    g_autofree gchar *sysfs_path = NULL;
-    g_autofree gchar *regex_part_num = NULL;
-    PuMtdPartitionEnumerator *part_enum = NULL;
+    g_autofree gchar *basename = NULL;
+    g_autoptr(GFile) dir = NULL;
+    g_autoptr(PuMtdPartitionEnumerator) part_enum = NULL;
     const gchar *file_attr = G_FILE_ATTRIBUTE_STANDARD_NAME;
 
     g_return_val_if_fail(device_path != NULL, NULL);
@@ -102,24 +99,18 @@ pu_mtd_enumerate_partitions(const gchar *device_path,
 
     part_enum = g_new0(PuMtdPartitionEnumerator, 1);
 
-    part_enum->sysfs_device_path = g_build_filename("/sys/class/mtd",
-                                                    g_path_get_basename(device_path),
-                                                    NULL);
-    part_enum->regex_part_num = g_regex_new("[0-9]+$", 0, 0, NULL);
-    part_enum->dir = g_file_new_for_path(part_enum->sysfs_device_path);
-    if (!part_enum->dir) {
-        g_set_error(error, PU_ERROR, PU_ERROR_FAILED,
-                    "Failed creating file descriptor for '%s'", device_path);
-        return NULL;
-    }
-    part_enum->dir_enum = g_file_enumerate_children(part_enum->dir, file_attr,
-                                                    G_FILE_QUERY_INFO_NONE,
-                                                    NULL, error);
+    basename = g_path_get_basename(device_path);
+    part_enum->sysfs_device_path = g_build_filename("/sys/class/mtd", basename, NULL);
+    dir = g_file_new_for_path(part_enum->sysfs_device_path);
+    part_enum->dir_enum = g_file_enumerate_children(dir, file_attr,
+                                                  G_FILE_QUERY_INFO_NONE,
+                                                  NULL, error);
     if (!part_enum->dir_enum) {
-        g_set_error(error, PU_ERROR, PU_ERROR_FAILED,
-                    "Failed creating enumerator for '%s'", device_path);
+        g_prefix_error(error, "Failed creating partition enumerator for '%s': ",
+                       device_path);
         return NULL;
     }
+    part_enum->regex_part_num = g_regex_new("[0-9]+$", 0, 0, NULL);
 
     return g_steal_pointer(&part_enum);
 }
@@ -129,24 +120,28 @@ pu_mtd_partition_enumerator_iterate(PuMtdPartitionEnumerator *part_enum,
                                     PuMtdPartitionInfo **part_info,
                                     GError **error)
 {
-    GFileInfo *child_info;
-    g_autoptr(GMatchInfo) match_info = NULL;
     g_autoptr(PuMtdPartitionInfo) out_info = NULL;
-    g_autofree gchar *part_path = NULL;
-    g_autofree gchar *part_offset_path = NULL;
-    g_autofree gchar *part_name_path = NULL;
-    g_autofree gchar *offset_content = NULL;
-    g_autofree gchar *device_path = NULL;
-    GError *temp_error = NULL;
+    const gchar *device_path;
 
     g_return_val_if_fail(part_enum != NULL, FALSE);
+    g_return_val_if_fail(part_info != NULL, FALSE);
+    g_return_val_if_fail(error == NULL || *error == NULL, FALSE);
 
-    device_path = g_file_get_path(part_enum->dir);
+    device_path = part_enum->sysfs_device_path;
 
     while (TRUE) {
+        g_autoptr(GFileInfo) child_info = NULL;
+        g_autoptr(GMatchInfo) match_info = NULL;
+        g_autoptr(GError) temp_error = NULL;
+        g_autofree gchar *part_path = NULL;
+        g_autofree gchar *part_offset_path = NULL;
+        g_autofree gchar *part_name_path = NULL;
+        g_autofree gchar *offset_content = NULL;
+        g_autofree gchar *part_num = NULL;
+
         child_info = g_file_enumerator_next_file(part_enum->dir_enum, NULL, &temp_error);
         if (temp_error != NULL) {
-            g_propagate_error(error, temp_error);
+            g_propagate_error(error, g_steal_pointer(&temp_error));
             return FALSE;
         }
 
@@ -165,7 +160,8 @@ pu_mtd_partition_enumerator_iterate(PuMtdPartitionEnumerator *part_enum,
                         "Failed finding partition number for '%s'", part_path);
             return FALSE;
         }
-        out_info->devnum = g_ascii_strtoll(g_match_info_fetch(match_info, 0), NULL, 10);
+        part_num = g_match_info_fetch(match_info, 0);
+        out_info->devnum = g_ascii_strtoll(part_num, NULL, 10);
 
         if (!g_file_get_contents(part_offset_path, &offset_content, NULL, error)) {
             g_prefix_error(error, "Failed getting offset of partition %u of "
@@ -184,10 +180,7 @@ pu_mtd_partition_enumerator_iterate(PuMtdPartitionEnumerator *part_enum,
         break;
     }
 
-    if (*part_info) {
-        pu_mtd_partition_info_free(*part_info);
-        *part_info = NULL;
-    }
+    g_clear_pointer(part_info, pu_mtd_partition_info_free);
     *part_info = g_steal_pointer(&out_info);
 
     return TRUE;
@@ -209,7 +202,7 @@ pu_mtd_init_device(PuFlash *flash,
 {
     g_autofree gchar *device_path = NULL;
     g_autofree gchar *device_offset_path = NULL;
-    g_autofree gchar *sysfs_path = NULL;
+    g_autofree gchar *basename = NULL;
     g_autoptr(PuMtdPartitionEnumerator) part_enum = NULL;
     g_autoptr(PuMtdPartitionInfo) part_info = NULL;
 
@@ -220,8 +213,8 @@ pu_mtd_init_device(PuFlash *flash,
     g_message("Initializing MTD");
 
     /* Check if MTD is actual device and not a partition */
-    sysfs_path = g_build_filename("/sys/class/mtd", g_path_get_basename(device_path), NULL);
-    device_offset_path = g_build_filename(sysfs_path, "offset", NULL);
+    basename = g_path_get_basename(device_path);
+    device_offset_path = g_build_filename("/sys/class/mtd", basename, "offset", NULL);
     if (g_file_test(device_offset_path, G_FILE_TEST_EXISTS)) {
         g_set_error(error, PU_ERROR, PU_ERROR_FLASH_INIT,
                     "'%s' appears to be a partition, but only complete devices "
@@ -305,6 +298,7 @@ pu_mtd_setup_layout(PuFlash *flash,
 {
     PuMtd *self = PU_MTD(flash);
     g_autofree gchar *device_path = NULL;
+    g_autofree gchar *basename = NULL;
     g_autofree gchar *device_size_path = NULL;
     g_autofree gchar *erase_size_path = NULL;
     g_autoptr(PuMtdPartitionEnumerator) part_enum = NULL;
@@ -319,15 +313,14 @@ pu_mtd_setup_layout(PuFlash *flash,
 
     g_message("Partitioning MTD");
 
-    device_size_path = g_strdup_printf("/sys/class/mtd/%s/size",
-                                       g_path_get_basename(device_path));
+    basename = g_path_get_basename(device_path);
+    device_size_path = g_build_filename("/sys/class/mtd", basename, "size", NULL);
     if (!pu_file_read_int64(device_size_path, &device_size, error)) {
         g_prefix_error(error, "Failed reading device size");
         return FALSE;
     }
 
-    erase_size_path = g_strdup_printf("/sys/class/mtd/%s/erasesize",
-                                      g_path_get_basename(device_path));
+    erase_size_path = g_build_filename("/sys/class/mtd", basename, "erasesize", NULL);
     if (!pu_file_read_int64(erase_size_path, &erase_size, error)) {
         g_prefix_error(error, "Failed reading erase size");
         return FALSE;
@@ -539,14 +532,23 @@ pu_mtd_write_data(PuFlash *flash,
 }
 
 static void
+pu_mtd_input_free(PuMtdInput *input)
+{
+    if (!input)
+        return;
+
+    g_free(input->filename);
+    g_free(input->md5sum);
+    g_free(input->sha256sum);
+    g_free(input);
+}
+
+G_DEFINE_AUTOPTR_CLEANUP_FUNC(PuMtdInput, pu_mtd_input_free)
+
+static void
 pu_mtd_partition_free(PuMtdPartition *part)
 {
-    if (part->input) {
-        g_free(part->input->filename);
-        g_free(part->input->md5sum);
-        g_free(part->input->sha256sum);
-        g_free(part->input);
-    }
+    pu_mtd_input_free(part->input);
     pu_ubi_volumes_free(part->volumes);
     g_free(part->name);
     g_free(part);
@@ -587,9 +589,8 @@ pu_mtd_parse_partitions(PuMtd *mtd,
                         GHashTable *root,
                         GError **error)
 {
-    PuConfigValue *value_partitions = g_hash_table_lookup(root, "partitions");
+    PuConfigValue *value_partitions;
     GList *partitions;
-    g_autofree gchar *path = NULL;
     g_autofree gchar *prefix = NULL;
 
     g_return_val_if_fail(mtd != NULL, FALSE);
@@ -600,6 +601,7 @@ pu_mtd_parse_partitions(PuMtd *mtd,
                  "prefix", &prefix,
                  NULL);
 
+    value_partitions = g_hash_table_lookup(root, "partitions");
     if (!value_partitions) {
         g_debug("No entry 'partitions' found. Skipping...");
         return TRUE;
@@ -659,13 +661,15 @@ pu_mtd_parse_partitions(PuMtd *mtd,
                 part->erase ? "true" : "false", part->expand ? "true" : "false");
         PuConfigValue *value_input = g_hash_table_lookup(v->data.mapping, "input");
         if (value_input) {
+            g_autoptr(PuMtdInput) input = NULL;
+            g_autofree gchar *path = NULL;
+
             if (value_input->type != PU_CONFIG_VALUE_TYPE_MAPPING) {
                 g_set_error(error, PU_ERROR, PU_ERROR_MTD_PARSE,
                             "'input' of partition does not contain a mapping");
                 return FALSE;
             }
-            PuMtdInput *input = g_new0(PuMtdInput, 1);
-            part->input = input;
+            input = g_new0(PuMtdInput, 1);
             input->filename = pu_hash_table_lookup_string(
                     value_input->data.mapping, "filename", "");
             input->md5sum = pu_hash_table_lookup_string(
@@ -688,9 +692,10 @@ pu_mtd_parse_partitions(PuMtd *mtd,
                 g_set_error(error, PU_ERROR, PU_ERROR_MTD_PARSE,
                             "Input file '%s' (%" G_GINT64_FORMAT " bytes) "
                             "exceeds partition size (%" G_GINT64_FORMAT " bytes)",
-                            input->filename, input->_size, part->size);
+                            input->filename, (gint64) input->_size, part->size);
                 return FALSE;
             }
+            part->input = g_steal_pointer(&input);
         }
 
         if (value_ubi) {

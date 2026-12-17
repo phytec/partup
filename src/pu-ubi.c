@@ -39,9 +39,7 @@ pu_ubi_volume_free(PuUbiVolume *volume)
     g_free(volume->name);
     g_free(volume->filesystem);
     g_free(volume->mkfs_extra_args);
-    for (GList *i = volume->input; i != NULL; i = i->next)
-        pu_ubi_volume_input_free(i->data);
-    g_list_free(g_steal_pointer(&volume->input));
+    g_list_free_full(volume->input, (GDestroyNotify) pu_ubi_volume_input_free);
     g_free(volume);
 }
 
@@ -50,11 +48,11 @@ G_DEFINE_AUTOPTR_CLEANUP_FUNC(PuUbiVolume, pu_ubi_volume_free)
 void
 pu_ubi_volumes_free(GList *volumes)
 {
-    for (GList *v = volumes; v != NULL; v = v->next)
-        pu_ubi_volume_free(v->data);
-
-    g_list_free(volumes);
+    g_list_free_full(volumes, (GDestroyNotify) pu_ubi_volume_free);
 }
+
+typedef GList PuUbiVolumeList;
+G_DEFINE_AUTOPTR_CLEANUP_FUNC(PuUbiVolumeList, pu_ubi_volumes_free)
 
 static gboolean
 pu_ubi_parse_volume_input(GHashTable *mapping,
@@ -200,6 +198,7 @@ pu_ubi_parse_volumes(GHashTable *ubi,
 {
     PuConfigValue *value_volumes;
     GList *volumes_list;
+    g_autoptr(PuUbiVolumeList) parsed = NULL;
     g_autoptr(GHashTable) names = NULL;
 
     g_return_val_if_fail(ubi != NULL, FALSE);
@@ -342,10 +341,10 @@ pu_ubi_parse_volumes(GHashTable *ubi,
                 volume->mkfs_extra_args, volume->size,
                 volume->expand ? "true" : "false");
 
-        *volumes = g_list_prepend(*volumes, g_steal_pointer(&volume));
+        parsed = g_list_prepend(parsed, g_steal_pointer(&volume));
     }
 
-    *volumes = g_list_reverse(*volumes);
+    *volumes = g_list_reverse(g_steal_pointer(&parsed));
 
     return TRUE;
 }

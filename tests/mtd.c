@@ -96,6 +96,35 @@ mtd_ubi_expand_multiple(void)
 }
 
 static void
+mtd_ubi_partial_parse(void)
+{
+    g_autoptr(GError) error = NULL;
+    g_autoptr(PuConfig) config = NULL;
+    g_autoptr(PuMtd) mtd = NULL;
+    PuConfigValue *partitions;
+    PuConfigValue *partition;
+    PuConfigValue *ubi;
+    GList *volumes = NULL;
+
+    config = pu_config_new_from_file("config/ubi-partial-parse.yaml", &error);
+    g_assert_no_error(error);
+    g_assert_nonnull(config);
+    partitions = g_hash_table_lookup(pu_config_get_root(config), "partitions");
+    partition = partitions->data.sequence->next->data;
+    ubi = g_hash_table_lookup(partition->data.mapping, "ubi");
+
+    /* The second volume fails after the first volume and an input were parsed. */
+    g_assert_false(pu_ubi_parse_volumes(ubi->data.mapping, "data", &volumes, &error));
+    g_assert_error(error, PU_ERROR, PU_ERROR_UBI_PARSE);
+    g_assert_null(volumes);
+    g_clear_error(&error);
+
+    mtd = pu_mtd_new(device_path, config, "data", FALSE, &error);
+    g_assert_error(error, PU_ERROR, PU_ERROR_UBI_PARSE);
+    g_assert_null(mtd);
+}
+
+static void
 mtd_ubi_unknown_type(void)
 {
     mtd_ubi_fail("config/ubi-unknown-type.yaml", PU_ERROR_UBI_PARSE);
@@ -499,6 +528,7 @@ main(int argc,
                          mtd_ubi_allocate_check_input);
     g_test_add_data_func("/mtd/ubi/allocate/ubifs-image", GINT_TO_POINTER(TRUE),
                          mtd_ubi_allocate_check_input);
+    g_test_add_func("/mtd/ubi/partial-parse", mtd_ubi_partial_parse);
     g_test_add_func("/mtd/ubi/unknown-type", mtd_ubi_unknown_type);
     g_test_add_func("/mtd/ubi/unknown-filesystem", mtd_ubi_unknown_filesystem);
     g_test_add_func("/mtd/ubi/input-too-big", mtd_ubi_input_too_big);
