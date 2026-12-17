@@ -47,6 +47,8 @@
    inputs and prebuilt UBIFS images fit their assigned volumes. Insufficient
    space errors identify the affected volume and show how much space is
    needed and available.
+-  Classify UBIFS inputs by filename suffix. Archive-like directory names and
+   names such as ``rootfs.tar.gz.backup`` no longer trigger extraction.
 
 .. rubric:: Contributors
 

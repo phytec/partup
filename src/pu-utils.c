@@ -56,6 +56,33 @@ pu_spawn_command_line_sync(const gchar *command_line,
     return TRUE;
 }
 
+PuInputType
+pu_classify_input(const gchar *path)
+{
+    static const gchar * const archive_suffixes[] = {
+        ".tar", ".tar.gz", ".tgz", ".tar.bz2", ".tbz", ".tbz2", ".tar.xz",
+        ".txz", ".tar.zst", ".tzst", ".tar.lz", ".tar.lzma", ".tlz",
+        ".tar.lzo", ".tar.z", ".taz",
+    };
+    g_autofree gchar *basename = NULL;
+    g_autofree gchar *lowercase = NULL;
+
+    g_return_val_if_fail(path != NULL, PU_INPUT_FILE);
+
+    basename = g_path_get_basename(path);
+    if (g_str_has_suffix(basename, ".ubifs"))
+        return PU_INPUT_UBIFS_IMAGE;
+
+    /* Keep archive matching case-insensitive, but require a full suffix. */
+    lowercase = g_ascii_strdown(basename, -1);
+    for (gsize i = 0; i < G_N_ELEMENTS(archive_suffixes); i++) {
+        if (g_str_has_suffix(lowercase, archive_suffixes[i]))
+            return PU_INPUT_ARCHIVE;
+    }
+
+    return PU_INPUT_FILE;
+}
+
 gboolean
 pu_archive_extract(const gchar *filename,
                    const gchar *dest,

@@ -57,12 +57,6 @@ pu_ubi_volumes_free(GList *volumes)
 }
 
 static gboolean
-pu_ubi_is_ubifs_image(const gchar *filename)
-{
-    return g_str_has_suffix(filename, ".ubifs");
-}
-
-static gboolean
 pu_ubi_parse_volume_input(GHashTable *mapping,
                           const gchar *prefix,
                           PuUbiVolume *volume,
@@ -120,7 +114,7 @@ pu_ubi_parse_volume_input(GHashTable *mapping,
         }
 
         if (volume->filesystem && i != input_list &&
-            pu_ubi_is_ubifs_image(filename->data.string)) {
+            pu_classify_input(filename->data.string) == PU_INPUT_UBIFS_IMAGE) {
             g_set_error(error, PU_ERROR, PU_ERROR_UBI_PARSE,
                         "UBIFS image '%s' must be the first input of volume '%s'",
                         filename->data.string, volume->name);
@@ -614,7 +608,7 @@ pu_ubi_validate_volume_inputs(const PuUbiVolume *volume,
         const PuUbiVolumeInput *input = i->data;
 
         /* Files copied or extracted into UBIFS do not map directly to LEBs. */
-        if (volume->filesystem && !pu_ubi_is_ubifs_image(input->filename))
+        if (volume->filesystem && pu_classify_input(input->filename) != PU_INPUT_UBIFS_IMAGE)
             continue;
 
         if (pu_ubi_bytes_to_lebs(input->_size, leb_size) > volume_lebs) {
@@ -925,7 +919,7 @@ pu_ubi_write_volume_filesystem(const PuUbiVolume *volume,
     for (const GList *i = volume->input; i != NULL; i = i->next) {
         PuUbiVolumeInput *input = i->data;
         g_autofree gchar *path = NULL;
-        gboolean is_image;
+        PuInputType type = pu_classify_input(input->filename);
         const gchar *mount_point;
 
         path = pu_path_from_filename(input->filename, prefix, error);
@@ -938,8 +932,7 @@ pu_ubi_write_volume_filesystem(const PuUbiVolume *volume,
         if (!pu_ubi_verify_input(input, path, skip_checksums, error))
             goto cleanup;
 
-        is_image = pu_ubi_is_ubifs_image(input->filename);
-        if (is_image) {
+        if (type == PU_INPUT_UBIFS_IMAGE) {
             if (session) {
                 g_set_error(error, PU_ERROR, PU_ERROR_UBI_FORMAT,
                             "Cannot write UBIFS image '%s' to mounted volume '%s'",
@@ -956,11 +949,11 @@ pu_ubi_write_volume_filesystem(const PuUbiVolume *volume,
             if (!session)
                 goto cleanup;
         }
-        if (is_image)
+        if (type == PU_INPUT_UBIFS_IMAGE)
             continue;
 
         mount_point = ops->mount_path(session);
-        if (g_regex_match_simple(".tar", path, G_REGEX_CASELESS, 0)) {
+        if (type == PU_INPUT_ARCHIVE) {
             if (!pu_archive_extract(path, mount_point, error)) {
                 g_prefix_error(error, "Failed extracting file '%s' to UBI volume "
                                "'%s': ", input->filename, volume->name);

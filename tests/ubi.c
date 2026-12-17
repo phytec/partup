@@ -241,6 +241,7 @@ ubi_get_capacity_negative_avail_eraseblocks(void)
 
 typedef enum {
     FS_COPY_TWICE,
+    FS_ARCHIVE_AND_COPY,
     FS_IMAGE_ONLY,
     FS_IMAGE_AND_COPY,
     FS_EXTRACT_FAILURE,
@@ -256,6 +257,8 @@ typedef struct {
     guint updates;
     guint mounts;
     guint closes;
+    const gchar *expected_first;
+    const gchar *expected_second;
     gboolean close_fails;
 } FilesystemFixture;
 
@@ -311,6 +314,17 @@ fake_mount_path(const PuMountSession *session)
     return filesystem_fixture->mount_path;
 }
 
+static void
+assert_mounted_file(const gchar *mount_path,
+                    const gchar *filename)
+{
+    if (filename) {
+        g_autofree gchar *path = g_build_filename(mount_path, filename, NULL);
+
+        g_assert_true(g_file_test(path, G_FILE_TEST_IS_REGULAR));
+    }
+}
+
 static gboolean
 fake_mount_close(PuMountSession *session,
                  GError **error)
@@ -326,6 +340,8 @@ fake_mount_close(PuMountSession *session,
         return FALSE;
     }
 
+    assert_mounted_file(f->mount_path, f->expected_first);
+    assert_mounted_file(f->mount_path, f->expected_second);
     remove_tree(f->mount_path);
     return TRUE;
 }
@@ -345,6 +361,7 @@ ubi_write_filesystem(gconstpointer user_data)
     g_autofree gchar *tmp = g_dir_make_tmp("partup-ubifs-XXXXXX", &error);
     g_autofree gchar *first = NULL;
     g_autofree gchar *second = NULL;
+    g_autofree gchar *input_dir = NULL;
     g_autoptr(GList) inputs = NULL;
     FilesystemFixture fixture = {
         .tmp = tmp,
@@ -366,9 +383,34 @@ ubi_write_filesystem(gconstpointer user_data)
     else if (test == FS_VERIFY_FAILURE || test == FS_VERIFY_AND_CLOSE_FAILURE)
         b.sha256sum = "intentionally incorrect";
 
+    if (test == FS_COPY_TWICE) {
+        a.filename = "target/Image";
+        b.filename = "rootfs.tar.gz.backup";
+        input_dir = g_build_filename(tmp, "target", NULL);
+        g_assert_cmpint(g_mkdir(input_dir, 0700), ==, 0);
+        fixture.expected_first = "Image";
+        fixture.expected_second = b.filename;
+    } else if (test == FS_ARCHIVE_AND_COPY) {
+        a.filename = "archive.TAR";
+        fixture.expected_first = "lorem.txt";
+        fixture.expected_second = b.filename;
+    } else if (test == FS_IMAGE_AND_COPY) {
+        fixture.expected_second = b.filename;
+    }
+
     first = g_build_filename(tmp, a.filename, NULL);
     second = g_build_filename(tmp, b.filename, NULL);
-    g_assert_true(g_file_set_contents(first, "first", -1, &error));
+    if (test == FS_ARCHIVE_AND_COPY) {
+        g_autofree gchar *source = g_test_build_filename(G_TEST_DIST, "data", "lorem.tar", NULL);
+        g_autofree gchar *contents = NULL;
+        gsize length;
+
+        g_assert_true(g_file_get_contents(source, &contents, &length, &error));
+        g_assert_no_error(error);
+        g_assert_true(g_file_set_contents(first, contents, length, &error));
+    } else {
+        g_assert_true(g_file_set_contents(first, "first", -1, &error));
+    }
     g_assert_no_error(error);
     if (test != FS_IMAGE_ONLY && test != FS_COPY_FAILURE) {
         g_assert_true(g_file_set_contents(second, "not an archive", -1, &error));
@@ -393,6 +435,7 @@ ubi_write_filesystem(gconstpointer user_data)
 
     switch (test) {
     case FS_COPY_TWICE:
+    case FS_ARCHIVE_AND_COPY:
     case FS_IMAGE_ONLY:
     case FS_IMAGE_AND_COPY:
         g_assert_no_error(error);
@@ -448,6 +491,8 @@ main(int argc,
 
     g_test_add_data_func("/ubi/filesystem/copy-twice", GINT_TO_POINTER(FS_COPY_TWICE),
                          ubi_write_filesystem);
+    g_test_add_data_func("/ubi/filesystem/archive-and-copy",
+                         GINT_TO_POINTER(FS_ARCHIVE_AND_COPY), ubi_write_filesystem);
     g_test_add_data_func("/ubi/filesystem/image-only", GINT_TO_POINTER(FS_IMAGE_ONLY),
                          ubi_write_filesystem);
     g_test_add_data_func("/ubi/filesystem/image-and-copy", GINT_TO_POINTER(FS_IMAGE_AND_COPY),

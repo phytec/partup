@@ -391,8 +391,14 @@ The ``ubi`` mapping contains the following option:
       A sequence of input mappings. See :ref:`input-files`.
 
       Volumes with a filesystem get their input files copied into the mounted
-      filesystem, or extracted if they are archives. UBIFS images are written
-      directly to the volume and are then mounted once so that UBIFS can
+      filesystem, or extracted if the basename ends in a recognized archive
+      suffix. UBIFS recognizes these archive suffixes regardless of case:
+      ``.tar``, ``.tar.gz``, ``.tgz``, ``.tar.bz2``, ``.tbz``, ``.tbz2``,
+      ``.tar.xz``, ``.txz``, ``.tar.zst``, ``.tzst``, ``.tar.lz``,
+      ``.tar.lzma``, ``.tlz``, ``.tar.lzo``, ``.tar.Z``, and ``.taz``.
+
+      A basename ending in lowercase ``.ubifs`` is written directly to the
+      volume. The filesystem is then mounted so that UBIFS can
       resize the filesystem. A prebuilt ``.ubifs`` image must be the first
       input if present. Ordinary files and archives can follow it.
 

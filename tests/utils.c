@@ -205,6 +205,48 @@ test_is_ext234_image(void)
     g_assert_false(pu_is_ext234_image("data/lorem.txt"));
 }
 
+static void
+test_classify_input(void)
+{
+    const struct {
+        const gchar *path;
+        PuInputType type;
+    } cases[] = {
+        { "rootfs.tar", PU_INPUT_ARCHIVE },
+        { "rootfs.tar.gz", PU_INPUT_ARCHIVE },
+        { "rootfs.tar.xz", PU_INPUT_ARCHIVE },
+        { "rootfs.tar.bz2", PU_INPUT_ARCHIVE },
+        { "rootfs.tar.zst", PU_INPUT_ARCHIVE },
+        { "rootfs.tar.lz", PU_INPUT_ARCHIVE },
+        { "rootfs.tar.lzma", PU_INPUT_ARCHIVE },
+        { "rootfs.tar.lzo", PU_INPUT_ARCHIVE },
+        { "rootfs.tar.Z", PU_INPUT_ARCHIVE },
+        { "path/rootfs.TGZ", PU_INPUT_ARCHIVE },
+        { "rootfs.tbz", PU_INPUT_ARCHIVE },
+        { "rootfs.tbz2", PU_INPUT_ARCHIVE },
+        { "rootfs.txz", PU_INPUT_ARCHIVE },
+        { "rootfs.tzst", PU_INPUT_ARCHIVE },
+        { "rootfs.tlz", PU_INPUT_ARCHIVE },
+        { "rootfs.taz", PU_INPUT_ARCHIVE },
+        { "rootfs.tar.ubifs", PU_INPUT_UBIFS_IMAGE },
+        { "path/rootfs.ubifs", PU_INPUT_UBIFS_IMAGE },
+        { "rootfs.UBIFS", PU_INPUT_FILE },
+        { "startup.sh", PU_INPUT_FILE },
+        { "target.bin", PU_INPUT_FILE },
+        { "/tmp/target/Image", PU_INPUT_FILE },
+        { "bundles.tar.gz/Image", PU_INPUT_FILE },
+        { "rootfs.ubifs/Image", PU_INPUT_FILE },
+        { "rootfs.ubifs.backup", PU_INPUT_FILE },
+        { "rootfs.tar.gz.backup", PU_INPUT_FILE },
+        { "rootfs.tar.unknown", PU_INPUT_FILE },
+    };
+
+    for (gsize i = 0; i < G_N_ELEMENTS(cases); i++) {
+        g_test_message("Classifying %s", cases[i].path);
+        g_assert_cmpint(pu_classify_input(cases[i].path), ==, cases[i].type);
+    }
+}
+
 int
 main(int argc,
      char *argv[])
@@ -215,6 +257,7 @@ main(int argc,
     g_chdir(PARTUP_TEST_SRCDIR);
 #endif
 
+    g_test_add_func("/utils/classify_input", test_classify_input);
     g_test_add_func("/utils/archive_extract", test_archive_extract);
     g_test_add("/utils/make_filesystem", EmptyFileFixture, "file", empty_file_set_up,
                test_make_filesystem, empty_file_tear_down);
