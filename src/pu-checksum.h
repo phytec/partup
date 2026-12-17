@@ -13,6 +13,14 @@ gboolean pu_checksum_verify_file(const gchar *filename,
                                  const gchar *checksum,
                                  GChecksumType checksum_type,
                                  GError **error);
+gboolean pu_checksum_verify_input(const gchar *filename,
+                                   const gchar *md5sum,
+                                   const gchar *sha256sum,
+                                   GError **error);
+gboolean pu_checksum_verify_readback(const gchar *filename,
+                                      const gchar *target,
+                                      gsize size,
+                                      GError **error);
 gboolean pu_checksum_verify_raw(const gchar *filename,
                                 goffset offset,
                                 gsize size,

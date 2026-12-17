@@ -88,6 +88,48 @@ checksum_creation(void)
     g_assert_cmpstr(checksum, ==, LOREM_TXT_MD5SUM);
 }
 
+static void
+checksum_input(void)
+{
+    g_autoptr(GError) error = NULL;
+    const gchar *path = "data/lorem.txt";
+
+    g_assert_true(pu_checksum_verify_input("file/not/found", NULL, "", &error));
+    g_assert_no_error(error);
+    g_assert_true(pu_checksum_verify_input(path, LOREM_TXT_MD5SUM,
+                                           LOREM_TXT_SHA256SUM, &error));
+    g_assert_no_error(error);
+    g_assert_false(pu_checksum_verify_input(path, "wrong MD5", LOREM_TXT_SHA256SUM,
+                                            &error));
+    g_assert_error(error, PU_ERROR, PU_ERROR_CHECKSUM);
+    g_clear_error(&error);
+    g_assert_false(pu_checksum_verify_input(path, LOREM_TXT_MD5SUM, "wrong SHA256",
+                                            &error));
+    g_assert_error(error, PU_ERROR, PU_ERROR_CHECKSUM);
+}
+
+static void
+checksum_readback(void)
+{
+    g_autoptr(GError) error = NULL;
+    g_autofree gchar *input = NULL;
+    gsize size;
+
+    g_assert_true(g_file_get_contents("data/lorem.txt", &input, &size, &error));
+    g_assert_no_error(error);
+    g_assert_true(pu_checksum_verify_readback("data/lorem.txt", "data/lorem.txt",
+                                              size, &error));
+    g_assert_no_error(error);
+    g_assert_false(pu_checksum_verify_readback("data/lorem.txt", "data/random.bin",
+                                               size, &error));
+    g_assert_error(error, PU_ERROR, PU_ERROR_CHECKSUM);
+    g_clear_error(&error);
+    g_assert_false(pu_checksum_verify_readback("file/not/found", "data/random.bin",
+                                               size, &error));
+    g_assert_error(error, G_IO_ERROR, G_IO_ERROR_NOT_FOUND);
+    g_assert_true(g_str_has_prefix(error->message, "Failed calculating SHA256"));
+}
+
 int
 main(int argc,
      char *argv[])
@@ -101,6 +143,8 @@ main(int argc,
     g_test_add_func("/checksum/good", checksum_good);
     g_test_add_func("/checksum/bad", checksum_bad);
     g_test_add_func("/checksum/creation", checksum_creation);
+    g_test_add_func("/checksum/input", checksum_input);
+    g_test_add_func("/checksum/readback", checksum_readback);
 
     return g_test_run();
 }

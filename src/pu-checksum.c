@@ -50,6 +50,53 @@ pu_checksum_verify_file(const gchar *filename,
 }
 
 gboolean
+pu_checksum_verify_input(const gchar *filename,
+                          const gchar *md5sum,
+                          const gchar *sha256sum,
+                          GError **error)
+{
+    g_return_val_if_fail(filename != NULL, FALSE);
+    g_return_val_if_fail(error == NULL || *error == NULL, FALSE);
+
+    if (md5sum && *md5sum) {
+        g_debug("Checking MD5 sum of input file '%s'", filename);
+        if (!pu_checksum_verify_file(filename, md5sum, G_CHECKSUM_MD5, error))
+            return FALSE;
+    }
+
+    if (sha256sum && *sha256sum) {
+        g_debug("Checking SHA256 sum of input file '%s'", filename);
+        if (!pu_checksum_verify_file(filename, sha256sum, G_CHECKSUM_SHA256, error))
+            return FALSE;
+    }
+
+    return TRUE;
+}
+
+gboolean
+pu_checksum_verify_readback(const gchar *filename,
+                             const gchar *target,
+                             gsize size,
+                             GError **error)
+{
+    g_autofree gchar *checksum = NULL;
+
+    g_return_val_if_fail(filename != NULL, FALSE);
+    g_return_val_if_fail(target != NULL, FALSE);
+    g_return_val_if_fail(error == NULL || *error == NULL, FALSE);
+
+    checksum = pu_checksum_new_from_file(filename, 0, G_CHECKSUM_SHA256, error);
+    if (!checksum) {
+        g_prefix_error(error, "Failed calculating SHA256 sum of input file '%s': ",
+                       filename);
+        return FALSE;
+    }
+
+    g_debug("Verifying SHA256 sum of written output '%s'", target);
+    return pu_checksum_verify_raw(target, 0, size, checksum, G_CHECKSUM_SHA256, error);
+}
+
+gboolean
 pu_checksum_verify_raw(const gchar *filename,
                        goffset offset,
                        gsize size,
@@ -110,7 +157,7 @@ pu_checksum_new_from_file(const gchar *filename,
     g_return_val_if_fail(error == NULL || *error == NULL, FALSE);
 
     if (!pu_file_read_raw(filename, &buffer, offset, -1, &bytes_read, error))
-        return FALSE;
+        return NULL;
 
     return g_compute_checksum_for_data(checksum_type, buffer, bytes_read);
 }

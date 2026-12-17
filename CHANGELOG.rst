@@ -53,6 +53,8 @@
    mounting the image writable afterward so UBIFS can resize it.
 -  Preserve spaces, quotes, and other special characters in filenames passed
    to UBI and archive extraction commands.
+-  Report input read errors during raw MTD read-back verification instead of
+   continuing with a missing checksum.
 
 .. rubric:: Contributors
 

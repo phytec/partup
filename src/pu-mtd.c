@@ -451,7 +451,6 @@ pu_mtd_write_data(PuFlash *flash,
     while (TRUE) {
         g_autofree gchar *cmd = NULL;
         g_autofree gchar *path = NULL;
-        g_autofree gchar *output_checksum = NULL;
         g_autofree gchar *part_dev = NULL;
         const PuMtdPartition *p = NULL;
 
@@ -495,18 +494,10 @@ pu_mtd_write_data(PuFlash *flash,
             return FALSE;
         }
 
-        if (!g_str_equal(p->input->md5sum, "") && !skip_checksums) {
-            g_debug("Checking MD5 sum of input file '%s'", path);
-            if (!pu_checksum_verify_file(path, p->input->md5sum,
-                                         G_CHECKSUM_MD5, error))
-                return FALSE;
-        }
-        if (!g_str_equal(p->input->sha256sum, "") && !skip_checksums) {
-            g_debug("Checking SHA256 sum of input file '%s'", path);
-            if (!pu_checksum_verify_file(path, p->input->sha256sum,
-                                         G_CHECKSUM_SHA256, error))
-                return FALSE;
-        }
+        if (!skip_checksums &&
+            !pu_checksum_verify_input(path, p->input->md5sum, p->input->sha256sum,
+                                      error))
+            return FALSE;
 
         part_dev = g_strdup_printf("/dev/mtd%u", part_info->devnum);
         cmd = g_strdup_printf("flashcp %s %s", path, part_dev);
@@ -516,14 +507,9 @@ pu_mtd_write_data(PuFlash *flash,
             return FALSE;
         }
 
-        if (!skip_checksums) {
-            output_checksum = pu_checksum_new_from_file(path, 0, G_CHECKSUM_SHA256,
-                                                        error);
-            g_debug("Verifying SHA256 sum of written output: %s", output_checksum);
-            if (!pu_checksum_verify_raw(part_dev, 0, p->input->_size,
-                                        output_checksum, G_CHECKSUM_SHA256, error))
-                return FALSE;
-        }
+        if (!skip_checksums &&
+            !pu_checksum_verify_readback(path, part_dev, p->input->_size, error))
+            return FALSE;
     }
 
     g_message("MTD partitions need to be updated in bootloader and/or kernel!");

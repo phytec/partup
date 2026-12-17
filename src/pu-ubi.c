@@ -819,31 +819,6 @@ pu_ubi_update_volume(const gchar *volume_node,
 }
 
 static gboolean
-pu_ubi_verify_input(PuUbiVolumeInput *input,
-                    const gchar *path,
-                    gboolean skip_checksums,
-                    GError **error)
-{
-    if (skip_checksums)
-        return TRUE;
-
-    if (!g_str_equal(input->md5sum, "")) {
-        g_debug("Checking MD5 sum of input file '%s'", path);
-        if (!pu_checksum_verify_file(path, input->md5sum, G_CHECKSUM_MD5, error))
-            return FALSE;
-    }
-
-    if (!g_str_equal(input->sha256sum, "")) {
-        g_debug("Checking SHA256 sum of input file '%s'", path);
-        if (!pu_checksum_verify_file(path, input->sha256sum, G_CHECKSUM_SHA256,
-                                     error))
-            return FALSE;
-    }
-
-    return TRUE;
-}
-
-static gboolean
 pu_ubi_write_volume_data(PuUbiVolume *volume,
                          const gchar *volume_node,
                          const gchar *prefix,
@@ -853,7 +828,6 @@ pu_ubi_write_volume_data(PuUbiVolume *volume,
     for (GList *i = volume->input; i != NULL; i = i->next) {
         PuUbiVolumeInput *input = i->data;
         g_autofree gchar *path = NULL;
-        g_autofree gchar *output_checksum = NULL;
 
         path = pu_path_from_filename(input->filename, prefix, error);
         if (!path) {
@@ -870,26 +844,15 @@ pu_ubi_write_volume_data(PuUbiVolume *volume,
             return FALSE;
         }
 
-        if (!pu_ubi_verify_input(input, path, skip_checksums, error))
+        if (!skip_checksums &&
+            !pu_checksum_verify_input(path, input->md5sum, input->sha256sum, error))
             return FALSE;
 
         if (!pu_ubi_update_volume(volume_node, path, error))
             return FALSE;
 
-        if (skip_checksums)
-            continue;
-
-        output_checksum = pu_checksum_new_from_file(path, 0, G_CHECKSUM_SHA256,
-                                                    error);
-        if (!output_checksum) {
-            g_prefix_error(error, "Failed calculating SHA256 sum of input file '%s': ",
-                           input->filename);
-            return FALSE;
-        }
-
-        g_debug("Verifying SHA256 sum of UBI volume '%s'", volume->name);
-        if (!pu_checksum_verify_raw(volume_node, 0, input->_size, output_checksum,
-                                    G_CHECKSUM_SHA256, error))
+        if (!skip_checksums &&
+            !pu_checksum_verify_readback(path, volume_node, input->_size, error))
             return FALSE;
     }
 
@@ -937,7 +900,8 @@ pu_ubi_write_volume_filesystem(const PuUbiVolume *volume,
             goto cleanup;
         }
 
-        if (!pu_ubi_verify_input(input, path, skip_checksums, error))
+        if (!skip_checksums &&
+            !pu_checksum_verify_input(path, input->md5sum, input->sha256sum, error))
             goto cleanup;
 
         if (type == PU_INPUT_UBIFS_IMAGE) {
