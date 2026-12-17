@@ -201,17 +201,18 @@ validation and writing. eMMC input classification is unchanged.
 - `src/pu-utils.c`
 - `src/pu-utils.h`
 - `tests/utils.c`
+- `CHANGELOG.rst`
 
 **Tasks:**
 
-- [ ] Review all newly introduced external command invocations.
-- [ ] Ensure filenames, volume names and device paths are passed as individual
+- [x] Review all newly introduced external command invocations.
+- [x] Ensure filenames, volume names and device paths are passed as individual
       arguments.
-- [ ] Prefer an argv-based spawning helper where practical.
-- [ ] Otherwise, consistently use `g_shell_quote()` for individual arguments.
-- [ ] Preserve intentional argument splitting for `mkfs-extra-args`.
-- [ ] Return meaningful errors when commands fail.
-- [ ] Add tests covering whitespace, quotes and special characters in filenames.
+- [x] Prefer an argv-based spawning helper where practical.
+- [x] Use argv for all reviewed commands; no shell quoting fallback is needed.
+- [x] Preserve intentional argument splitting for `mkfs-extra-args`.
+- [x] Return meaningful errors when commands fail.
+- [x] Add tests covering whitespace, quotes and special characters in filenames.
 
 **Commands to review:**
 
@@ -224,7 +225,9 @@ validation and writing. eMMC input classification is unchanged.
 - `tar`
 
 **Acceptance criteria:** Valid filenames containing spaces or quotation marks do
-not alter command argument boundaries.
+not alter command argument boundaries. Regression tests exercise the argv
+helper and extraction with spaces, quotes, and special characters in local
+filenames.
 
 ## 7. Improve memory ownership and code maintainability — P3
 
