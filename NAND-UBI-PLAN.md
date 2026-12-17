@@ -161,21 +161,22 @@ partition contents are erased.
 - `src/pu-ubi.c`
 - `src/pu-utils.c`
 - `src/pu-utils.h`
-- `src/pu-emmc.c` if sharing the implementation
 - `tests/utils.c`
-- `tests/mtd.c`
+- `tests/ubi.c`
+- `doc/layout-config-reference.rst`
+- `CHANGELOG.rst`
 
 **Tasks:**
 
-- [ ] Replace unanchored regular expressions used for input classification.
-- [ ] Classify inputs using their basename rather than their complete path.
-- [ ] Recognize supported archive extensions explicitly.
-- [ ] Recognize `.ubifs` images using an exact suffix match.
-- [ ] Introduce a shared classification helper where appropriate.
-- [ ] Skip `mkfs.ubifs` when the first input is a prebuilt UBIFS image.
-- [ ] Retain the initial writable mount of prebuilt UBIFS images.
-- [ ] Preserve ordinary file-copy and archive-extraction behavior.
-- [ ] Add regression tests for misleading filenames and directory names.
+- [x] Replace unanchored regular expressions used for input classification.
+- [x] Classify inputs using their basename rather than their complete path.
+- [x] Recognize supported archive extensions explicitly.
+- [x] Recognize `.ubifs` images using an exact suffix match.
+- [x] Introduce a shared classification helper where appropriate.
+- [x] Skip `mkfs.ubifs` when the first input is a prebuilt UBIFS image.
+- [x] Retain the initial writable mount of prebuilt UBIFS images.
+- [x] Preserve ordinary file-copy and archive-extraction behavior.
+- [x] Add regression tests for misleading filenames and directory names.
 
 **Example classification matrix:**
 
@@ -190,8 +191,8 @@ partition contents are erased.
 | `/tmp/target/Image` | Copy file |
 | `rootfs.ubifs.backup` | Copy file |
 
-**Risk:** Changing existing eMMC input classification may affect backward
-compatibility. Keep unrelated behavioral changes separate.
+**Compatibility:** The classifier is shared by UBIFS layout parsing, capacity
+validation and writing. eMMC input classification is unchanged.
 
 ## 6. Improve external command argument handling — P2
 
