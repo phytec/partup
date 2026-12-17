@@ -539,15 +539,27 @@ pu_mtd_write_data(PuFlash *flash,
 }
 
 static void
+pu_mtd_partition_free(PuMtdPartition *part)
+{
+    if (part->input) {
+        g_free(part->input->filename);
+        g_free(part->input->md5sum);
+        g_free(part->input->sha256sum);
+        g_free(part->input);
+    }
+    pu_ubi_volumes_free(part->volumes);
+    g_free(part->name);
+    g_free(part);
+}
+
+G_DEFINE_AUTOPTR_CLEANUP_FUNC(PuMtdPartition, pu_mtd_partition_free)
+
+static void
 pu_mtd_class_finalize(GObject *object)
 {
     PuMtd *self = PU_MTD(object);
 
-    for (GList *p = self->partitions; p != NULL; p = p->next) {
-        PuMtdPartition *part = p->data;
-        pu_ubi_volumes_free(part->volumes);
-        part->volumes = NULL;
-    }
+    g_list_free_full(self->partitions, (GDestroyNotify) pu_mtd_partition_free);
 
     G_OBJECT_CLASS(pu_mtd_parent_class)->finalize(object);
 }
@@ -608,17 +620,29 @@ pu_mtd_parse_partitions(PuMtd *mtd,
             return FALSE;
         }
 
-        PuMtdPartition *part = g_new0(PuMtdPartition, 1);
-        part->name = pu_hash_table_lookup_string(v->data.mapping, "name", NULL);
-        part->size = pu_hash_table_lookup_bytes(v->data.mapping, "size", 0);
-        part->offset = pu_hash_table_lookup_bytes(v->data.mapping, "offset", 0);
-        part->erase = pu_hash_table_lookup_boolean(v->data.mapping, "erase", TRUE);
-        part->expand = pu_hash_table_lookup_boolean(v->data.mapping, "expand", FALSE);
-        if (!part->name) {
+        g_autofree gchar *name = pu_hash_table_lookup_string(v->data.mapping,
+                                                            "name", NULL);
+        gboolean erase = pu_hash_table_lookup_boolean(v->data.mapping, "erase", TRUE);
+        PuConfigValue *value_ubi = g_hash_table_lookup(v->data.mapping, "ubi");
+
+        if (!name) {
             g_set_error(error, PU_ERROR, PU_ERROR_MTD_PARSE,
                         "Partition is missing a name");
             return FALSE;
         }
+        if (value_ubi && !erase) {
+            g_set_error(error, PU_ERROR, PU_ERROR_MTD_PARSE,
+                        "Partition '%s' cannot combine 'erase: false' with 'ubi'",
+                        name);
+            return FALSE;
+        }
+
+        g_autoptr(PuMtdPartition) part = g_new0(PuMtdPartition, 1);
+        part->name = g_steal_pointer(&name);
+        part->size = pu_hash_table_lookup_bytes(v->data.mapping, "size", 0);
+        part->offset = pu_hash_table_lookup_bytes(v->data.mapping, "offset", 0);
+        part->erase = erase;
+        part->expand = pu_hash_table_lookup_boolean(v->data.mapping, "expand", FALSE);
         if (part->size == 0 && !part->expand) {
             g_set_error(error, PU_ERROR, PU_ERROR_MTD_PARSE,
                         "Partition is missing a size");
@@ -641,6 +665,7 @@ pu_mtd_parse_partitions(PuMtd *mtd,
                 return FALSE;
             }
             PuMtdInput *input = g_new0(PuMtdInput, 1);
+            part->input = input;
             input->filename = pu_hash_table_lookup_string(
                     value_input->data.mapping, "filename", "");
             input->md5sum = pu_hash_table_lookup_string(
@@ -656,7 +681,6 @@ pu_mtd_parse_partitions(PuMtd *mtd,
             if (!input->_size)
                 return FALSE;
 
-            part->input = input;
             g_debug("Parsed partition input: filename=%s md5sum=%s sha256sum=%s",
                     input->filename, input->md5sum, input->sha256sum);
 
@@ -669,7 +693,6 @@ pu_mtd_parse_partitions(PuMtd *mtd,
             }
         }
 
-        PuConfigValue *value_ubi = g_hash_table_lookup(v->data.mapping, "ubi");
         if (value_ubi) {
             if (part->input) {
                 g_set_error(error, PU_ERROR, PU_ERROR_MTD_PARSE,
@@ -687,7 +710,7 @@ pu_mtd_parse_partitions(PuMtd *mtd,
                 return FALSE;
         }
 
-        mtd->partitions = g_list_prepend(mtd->partitions, part);
+        mtd->partitions = g_list_prepend(mtd->partitions, g_steal_pointer(&part));
     }
 
     mtd->partitions = g_list_reverse(mtd->partitions);
@@ -702,7 +725,7 @@ pu_mtd_new(const gchar *device_path,
            gboolean skip_checksums,
            GError **error)
 {
-    PuMtd *self;
+    g_autoptr(PuMtd) self = NULL;
     GHashTable *root;
 
     g_return_val_if_fail(device_path != NULL, NULL);

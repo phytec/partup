@@ -120,6 +120,12 @@ mtd_ubi_input_and_partition(void)
 }
 
 static void
+mtd_ubi_erase_disabled(void)
+{
+    mtd_ubi_fail("config/ubi-erase-disabled.yaml", PU_ERROR_MTD_PARSE);
+}
+
+static void
 mtd_ubi_allocate_single_expander(void)
 {
     g_autoptr(GError) error = NULL;
@@ -195,6 +201,7 @@ main(int argc,
     g_test_add_func("/mtd/ubi/static-filesystem", mtd_ubi_static_filesystem);
     g_test_add_func("/mtd/ubi/static-expand", mtd_ubi_static_expand);
     g_test_add_func("/mtd/ubi/input-and-partition", mtd_ubi_input_and_partition);
+    g_test_add_func("/mtd/ubi/erase-disabled", mtd_ubi_erase_disabled);
 
     return g_test_run();
 }

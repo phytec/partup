@@ -4,6 +4,7 @@ supported-device-types:
 partitions:
   - name: barebox
     size: 1MiB
+    erase: false
   - name: rootfs
     size: 400MiB
     ubi:
